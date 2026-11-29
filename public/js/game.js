@@ -2135,7 +2135,8 @@ export class GameRuntime {
     // 官方场景模型多数只是 fixed=false，并无重力也无速度；让它们休眠，避免每 tick 对全场景做无效碰撞扫描。
     if (!e2.gravity && speedSq < 1e-10 && !foot) {
       if (speedSq) e2.velocity.set(0, 0, 0);
-      this._syncFluidContacts(e2, this._fluidOverlap(e2, Math.abs(b.x), by * 2, yOff), null);
+      const fluidCells = (Math.abs(b.x) * 2 + 1) * (by * 2 + 1) * (Math.abs(b.z) * 2 + 1);
+      if (fluidCells <= 64) this._syncFluidContacts(e2, this._fluidOverlap(e2, Math.abs(b.x), by * 2, yOff), null);
       return;
     }
     if (e2.gravity) e2.velocity.y += this.gravity;
