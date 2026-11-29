@@ -48,11 +48,9 @@ export const dataStorageKey = (ns, scope, name, key, worldId) => dataStoragePref
 
 export * from "./gapi.js";
 
-/* 官方默认 jumpPower=0.96（格/tick）配 gravity=-0.1，直接当起跳速度用会跳到 4.6 格高、
-   滞空 1.2 秒——是角色身高(1.8 格)的 2.5 倍，连按空间就成了月球步。
-   这里按手感折算成约 1.35 格跳高 / 0.66 秒滞空：越过 1 格方块刚好，落回地面干脆。
-   作者面板上的数值仍然线性有效，改 jumpPower 就是改跳多高，只是不再原样当速度用。 */
-const JUMP_V_SCALE = 0.53;
+/* 官方 jumpPower 是 0.5～1.1 的调参量，不是统一的物理单位：恒光学院写 0.58、
+   赛车模板写 0，若直接当速度用，前者只能跳 0.47 格。这里映射成目标高度：
+   任意正数都能越过 1 格，0.96 约 1.5 格；二段固定再加约 1.2 格。 */
 
 /* 实体位姿不是每 tick 都查一遍：脏格 flush 每 tick 都会走，但场景里被脚本同时驱动的
    实体通常一秒才变几回。16 tick（约 1 秒）比一次，改动立刻可见，包又不会把房间压满。 */
@@ -1982,7 +1980,7 @@ const ZERO = new GameVector3();
         // 照字面用就是 4.6 格跳高 + 1.2 秒滞空（见文件头 JUMP_V_SCALE）。
         // jumpAccelerationFactor 这个字段曾误用为上升段减重力（实测跳到 8 格）
         // 和加到初速（过不了 2 格墙），两条路径都已删掉。
-        vy = p.jumpPower * JUMP_V_SCALE;
+        vy = Math.sqrt(2 * (Math.abs(this.gravity) || 0.1) * GameRuntime.jumpRise(p.jumpPower));
         this._jumpPhase = true;
         this._jumpBaseY = ent.position.y;
         this._jumpBuf = 0;
@@ -1991,14 +1989,15 @@ const ZERO = new GameVector3();
         this._fireButtonEvent(GameButtonType.JUMP);
       } else if (this._doubleJumpButton && p.enableDoubleJump && !this._doubleJumpUsed && p.doubleJumpPower > 0) {
         const gMag = Math.abs(this.gravity) || 0.1;
-        const singlePeak = (p.jumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag);
-        const doublePeak = singlePeak + (p.doubleJumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag);
+        const singlePeak = GameRuntime.jumpRise(p.jumpPower);
+        const extraPeak = GameRuntime.doubleJumpRise(p.doubleJumpPower);
         const baseY = Number.isFinite(this._jumpBaseY) ? this._jumpBaseY : ent.position.y;
-        const targetPeak = (Number.isFinite(this._jumpBaseY) ? doublePeak : (p.doubleJumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag));
+        const targetPeak = Number.isFinite(this._jumpBaseY) ? singlePeak + extraPeak : extraPeak;
         const remain = Math.max(0.2, targetPeak - Math.max(0, ent.position.y - baseY));
         vy = Math.max(vy, Math.sqrt(2 * gMag * remain));
         this._doubleJumpUsed = true;
         this._flipT = 0.42;
+        ent._flipT = 0.42;
         this._fireButtonEvent(GameButtonType.DOUBLE_JUMP);
         this._playAt(p.doubleJumpSound, ent.position);
       } else if ((this._grounded || this._coyote > 0) && p.jumpPower <= 0) {
@@ -2021,7 +2020,7 @@ const ZERO = new GameVector3();
     const wasGrounded = this._grounded, prevVy = vy;
     const res = this._moveEntity(ent, ent.velocity.x, ent.velocity.y, ent.velocity.z, half, height, p.spectator, p);
     this._grounded = res.grounded;
-    if (this._grounded) { this._jumpBaseY = null; this._flipT = 0; }
+    if (this._grounded) { this._jumpBaseY = null; this._flipT = 0; ent._flipT = 0; }
     if (res.blockedX) ent.velocity.x = 0;
     if (res.blockedZ) ent.velocity.z = 0;
     if (res.blockedY) this._vy = 0;
@@ -2329,6 +2328,7 @@ const ZERO = new GameVector3();
     this._prevP = null;
     this._jumpBaseY = null;
     this._flipT = 0;
+    if (ent) ent._flipT = 0;
     ent.velocity.set(0, 0, 0);
     ent.hp = ent.maxHp;
     p.dead = false;
@@ -4621,6 +4621,14 @@ void main() {
     "UiBox", "UiText", "UiInput", "UiImage", "UiScrollBox", "UiScreen", "UiScale",
     "Vec2", "Vec3", "Coord2", "Audio", "EventEmitter", "MediaError", "MediaErrorCode",
     "PointerEventBehavior", "ImageDisplayMode", "UITextFontFamily"];
+  static jumpRise(power) {
+    const n = Number(power);
+    return Number.isFinite(n) && n > 0 ? 0.9 + 0.65 * n : 0;
+  }
+  static doubleJumpRise(power) {
+    const n = Number(power);
+    return Number.isFinite(n) && n > 0 ? 0.7 + 0.55 * n : 0;
+  }
   static soundSpecOf(v) {    if (!v) return null;
     const s = typeof v === "string" ? { sample: v } : v;
     const sample = typeof s.sample === "string" ? s.sample : "";
