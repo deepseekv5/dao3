@@ -1222,14 +1222,31 @@ const pointerMesh = (bytes) => {
 // 注意：querySelector / querySelectorAll 两种形态都要匹配（'All?' 写法匹配不到 'querySelector'）。
 export function extractEntityRefs(scripts) {
   const refs = { ids: new Set(), tags: new Set() };
+  const sources = (scripts || []).map((s) => s.code || "");
+  const enums = new Map();
+  for (const code of sources) {
+    for (const m of code.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{([\s\S]*?)\n\}/g)) {
+      if (!/NPC|ENTITY|ENT_ID|CHARACTER|ACTOR|TAG/i.test(m[1])) continue;
+      const values = enums.get(m[1]) || new Map();
+      for (const e of m[2].matchAll(/([A-Za-z_$][\w$]*)\s*:\s*["'`]([^"'`]+)["'`]/g)) values.set(e[1], e[2]);
+      enums.set(m[1], values);
+    }
+  }
+  const selectors = sources.join("\n");
   const re = /(?:querySelector(?:All)?)\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
-  for (const s of scripts) {
-    let m;
-    while ((m = re.exec(s.code || ""))) {
-      for (const tok of m[1].split(/\s+/)) {
-        if (tok.startsWith("#")) refs.ids.add(tok.slice(1));
-        else if (tok.startsWith(".")) refs.tags.add(tok.slice(1));
-      }
+  let m;
+  while ((m = re.exec(selectors))) {
+    for (const tok of m[1].split(/\s+/)) {
+      if (tok.startsWith("#")) refs.ids.add(tok.slice(1));
+      else if (tok.startsWith(".")) refs.tags.add(tok.slice(1));
+    }
+  }
+  for (const [name, values] of enums) {
+    const safeName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const use = new RegExp(`\\b${safeName}\\s*\\.\\s*([A-Za-z_$][\\w$]*)`, "g");
+    for (const hit of selectors.matchAll(use)) {
+      const value = values.get(hit[1]);
+      if (value) (/TAG/i.test(name) ? refs.tags : refs.ids).add(value);
     }
   }
   return refs;

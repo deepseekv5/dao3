@@ -709,9 +709,10 @@ function genEntitiesFromScript() {
   const cx = Math.floor(X / 2), cz = Math.floor(Z / 2);
   let top = 0;
   for (let y = Y - 1; y >= 0; y--) if (e.world.get(cx, y, cz)) { top = y + 1; break; }
+  const meshNames = new Set(Object.keys((e.state.assets && e.state.assets.meshes) || {}));
   let i = 0;
   for (const id of refs.ids) {
-    addEntityMarker({ id, tags: [], pos: [cx + (i % 4) * 3, top, cz + Math.floor(i / 4) * 3], bounds: [1.5, 1.5, 1.5] });
+    addEntityMarker({ id, mesh: meshNames.has(id) ? id : null, tags: [], pos: [cx + (i % 4) * 3, top, cz + Math.floor(i / 4) * 3], bounds: [1.5, 1.5, 1.5] });
     i++;
   }
   for (const tag of refs.tags) {
@@ -754,6 +755,7 @@ export function addEntityMarker(d) {
     entId: d.id, entTags: d.tags || [], entityBounds: (d.bounds || [1.5, 1.5, 1.5]).slice(),
     _baseBounds: (d.bounds || [1.5, 1.5, 1.5]).slice(), entCollides: !!d.collides, entPhys: d.phys || null,
     entity: true,
+    meshName: d.mesh || null,
     pos: [d.pos[0], d.pos[1] - (d.bounds ? d.bounds[1] : 1), d.pos[2]],
     scale: 1, rotY: 0,
     object: group,

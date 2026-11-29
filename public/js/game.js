@@ -300,7 +300,11 @@ export class GameRuntime {
     if (meta.time != null) this.sunPhase = clamp(Number(meta.time) || 0, 0, 24000) / 24000;
     const amb = meta.ambientSound || {};
     // 官方这 5 个槽都是 GameSoundEffect 对象：半径/增益/音高必须留着，否则衰减与音量参数全丢
-    const keep = (slot, cur) => { const s = GameRuntime.soundSpecOf(slot); return s || cur; };
+    const keep = (slot, cur) => {
+      const s = GameRuntime.soundSpecOf(slot);
+      if (s) return s;
+      return slot && typeof slot === "object" ? { ...slot, sample: String(slot.sample || "") } : cur;
+    };
     this.breakVoxelSound = keep(amb.breakVoxel, this.breakVoxelSound);
     this.placeVoxelSound = keep(amb.placeVoxel, this.placeVoxelSound);
     this.playerJoinSound = keep(amb.playerJoin, this.playerJoinSound);
@@ -383,7 +387,7 @@ export class GameRuntime {
       this._playerJoined = true;
     }
     if (this.playerJoinSound) this._playAt(this.playerJoinSound, this.playerEntity.position);
-    if (this.ambientSound) this._startAmbient();
+    this._syncAmbient();
     this._initNet();
     this._preloadShell(false);   // 菜单要在按下 Esc 的那一刻就在，不能现去加载
     this._channels.Tick.fire(this._tickEvent(0, false));
@@ -1831,10 +1835,10 @@ export class GameRuntime {
     for (const s of this._solids || []) {
       if (s.ent === exclude) continue;
       if (![s.x, s.y, s.z, s.bx, s.by, s.bz].every(Number.isFinite)) continue;
-      if (exclude && this._collisionFiltered(exclude, s.ent)) continue;
       if (Math.abs(s.x - x) > s.bx + half) continue;
       if (Math.abs(s.z - z) > s.bz + half) continue;
       if (y + height <= s.y - s.by || y >= s.y + s.by) continue;
+      if (exclude && this._collisionFiltered(exclude, s.ent)) continue;
       out.push(s);
     }
     return out;
@@ -1857,23 +1861,55 @@ export class GameRuntime {
       && [e2.position.x, e2.position.y, e2.position.z, e2.bounds.x, e2.bounds.y, e2.bounds.z].every(Number.isFinite));
     if (list.length < 2) return;
     const now = new Map(list.map((a) => [a, new Set()]));
-    const UP = { x: 0, y: 1, z: 0 };
-const ZERO = new GameVector3();
-    // 官方实体可达数百个（场景模型即实体）：先算一次 AABB 再按 X 轴扫描剪枝，避免 O(n²)
-    // 盒心与 _rebuildSolids 同口径：position + anchorOffset（漏掉偏移会把接触算到隔壁实体上）
-    const c = (a) => { const o = a.anchorOffset; return [a.position.x + (o ? o.x : 0), a.position.y + (o ? o.y : 0), a.position.z + (o ? o.z : 0)]; };
-    const box = list.map((a) => { const [px, py, pz] = c(a); return [a, px - a.bounds.x, px + a.bounds.x,
-      py - a.bounds.y, py + a.bounds.y, pz - a.bounds.z, pz + a.bounds.z]; });
-    box.sort((p, q) => p[1] - q[1]);
-    for (let i = 0; i < box.length; i++) {
-      const a = box[i];
-      for (let j = i + 1; j < box.length; j++) {
-        const b = box[j];
-        if (b[1] > a[2]) break;
-        if (b[3] > a[4] || b[4] < a[3]) continue; // Y 轴不相交
-        if (b[5] > a[6] || b[6] < a[5]) continue; // Z 轴不相交
-        now.get(a[0]).add(b[0]); now.get(b[0]).add(a[0]);
+    const ZERO = new GameVector3();
+    const trackAll = this._channels.EntityContact.handlers.length > 0 || this._channels.EntitySeparate.handlers.length > 0;
+    const active = trackAll ? null : new Set(list.filter((e) => e.isPlayer || e._driven
+      || (!e.fixed && (e.gravity || e.velocity.x * e.velocity.x + e.velocity.y * e.velocity.y + e.velocity.z * e.velocity.z > 1e-10))
+      || e._channels.EntityContact.handlers.length > 0 || e._channels.EntitySeparate.handlers.length > 0));
+    // 大盒不能铺满整个网格；小盒进空间哈希，大盒只和候选列表逐个核对。
+    const CELL = 8, OFF = 4096, SPAN = 8192, MAX_CELLS = 64;
+    const cellKey = (x, y, z) => (x + OFF) * SPAN * SPAN + (y + OFF) * SPAN + z + OFF;
+    const cells = new Map(), large = [], seenPairs = new Set();
+    const box = list.map((a) => {
+      const o = a.anchorOffset;
+      const px = a.position.x + (o ? o.x : 0), py = a.position.y + (o ? o.y : 0), pz = a.position.z + (o ? o.z : 0);
+      const b = { a, minX: px - a.bounds.x, maxX: px + a.bounds.x,
+        minY: py - a.bounds.y, maxY: py + a.bounds.y, minZ: pz - a.bounds.z, maxZ: pz + a.bounds.z,
+        x0: Math.floor((px - a.bounds.x) / CELL), x1: Math.floor((px + a.bounds.x) / CELL),
+        y0: Math.floor((py - a.bounds.y) / CELL), y1: Math.floor((py + a.bounds.y) / CELL),
+        z0: Math.floor((pz - a.bounds.z) / CELL), z1: Math.floor((pz + a.bounds.z) / CELL) };
+      b.cellCount = (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
+      if (b.cellCount <= MAX_CELLS) {
+        for (let x = b.x0; x <= b.x1; x++) for (let y = b.y0; y <= b.y1; y++) for (let z = b.z0; z <= b.z1; z++) {
+          const key = cellKey(x, y, z);
+          let bucket = cells.get(key);
+          if (!bucket) cells.set(key, bucket = []);
+          bucket.push(b);
+        }
+      } else large.push(b);
+      return b;
+    });
+    const consider = (a, b) => {
+      if (a === b) return;
+      const ai = a.a._netIndex, bi = b.a._netIndex;
+      const key = Math.min(ai, bi) * 1e6 + Math.max(ai, bi);
+      if (seenPairs.has(key)) return;
+      seenPairs.add(key);
+      if (b.minX > a.maxX || b.maxX < a.minX) return;
+      if (b.minY > a.maxY || b.maxY < a.minY) return;
+      if (b.minZ > a.maxZ || b.maxZ < a.minZ) return;
+      now.get(a.a).add(b.a); now.get(b.a).add(a.a);
+    };
+    for (const a of box) {
+      if (active && !active.has(a.a)) continue;
+      if (a.cellCount > MAX_CELLS) {
+        for (const b of box) consider(a, b);
+        continue;
       }
+      for (let x = a.x0; x <= a.x1; x++) for (let y = a.y0; y <= a.y1; y++) for (let z = a.z0; z <= a.z1; z++) {
+        for (const b of cells.get(cellKey(x, y, z)) || []) consider(a, b);
+      }
+      for (const b of large) consider(a, b);
     }
     for (const a of list) {
       const prev = a._prevEntContacts || new Set();
@@ -2092,11 +2128,19 @@ const ZERO = new GameVector3();
       e2.velocity.set(0, 0, 0);
       return;
     }
+    const foot = this._footFx(e2);
+    const b = e2.bounds;
+    const by = Math.abs(b.y), yOff = -by;
+    const speedSq = e2.velocity.x * e2.velocity.x + e2.velocity.y * e2.velocity.y + e2.velocity.z * e2.velocity.z;
+    // 官方场景模型多数只是 fixed=false，并无重力也无速度；让它们休眠，避免每 tick 对全场景做无效碰撞扫描。
+    if (!e2.gravity && speedSq < 1e-10 && !foot) {
+      if (speedSq) e2.velocity.set(0, 0, 0);
+      this._syncFluidContacts(e2, this._fluidOverlap(e2, Math.abs(b.x), by * 2, yOff), null);
+      return;
+    }
     if (e2.gravity) e2.velocity.y += this.gravity;
     e2.velocity.x *= 1 - this.airFriction;
     e2.velocity.z *= 1 - this.airFriction;
-    const b = e2.bounds;
-    const by = Math.abs(b.y), yOff = -by; // 实体 position 是盒心，碰撞盒底在 position.y - 半高
     const res = this._moveEntity(e2, e2.velocity.x, e2.velocity.y, e2.velocity.z, Math.abs(b.x), by * 2, !e2.collides, null, yOff);
     const rest = e2.restitution || 0;
     if (res.blockedY) {
@@ -2105,7 +2149,6 @@ const ZERO = new GameVector3();
     }
     if (res.blockedX) e2.velocity.x = -e2.velocity.x * rest;
     if (res.blockedZ) e2.velocity.z = -e2.velocity.z * rest;
-    const foot = this._footFx(e2);
     if (foot) {
       e2.velocity.x += foot.x;
       e2.velocity.y += foot.y;
@@ -2441,7 +2484,9 @@ const ZERO = new GameVector3();
     for (const e2 of this.entities) {
       if (e2.destroyed || !e2._obj) continue;
       // 编辑器里的场景模型由编辑器摆位；一旦被运行时驱动（重力/被推动）就跟随实体位置
-      if (!e2._external || e2._driven) { const vp = this._visualPos(e2); e2._obj.position.set(vp.x, vp.y, vp.z); }
+      if (!e2._external || e2._driven || e2._obj.position.distanceToSquared(e2.position) > 1e-8) {
+        const vp = this._visualPos(e2); e2._obj.position.set(vp.x, vp.y, vp.z);
+      }
       if (e2._mixer) e2._mixer.update(dt);
       else if (e2._motionPlaying && !e2._external) e2._obj.rotation.y += dt * 1.2;
       this._steerVehicleMesh(e2, dt);
@@ -2996,6 +3041,7 @@ const ZERO = new GameVector3();
       this._appliedLut = lut;
       r.setColorLUT(lut ? this._assetUrl(lut) : "");
     }
+    this._syncAmbient();
     for (const s of this._sounds) s._applyVolume();
   }
 
@@ -3629,7 +3675,9 @@ void main() {
       const au = this._audioUrl(rel);
       if (au) return au;
     }
-    const root = (this.e.state.meta && (this.e.state.meta.pictureRoot || this.e.state.meta.assetRoot)) || "";
+    const meta = this.e.state.meta || {};
+    const root = meta.pictureRoot || (String(meta.assetRoot || "").endsWith("models/")
+      ? String(meta.assetRoot).slice(0, -"models/".length) : meta.assetRoot) || "";
     if (pics.includes(rel)) return root + rel;
     if (pics.includes("picture/" + rel)) return root + "picture/" + rel;
     // 名单里没有时：带目录的按原样用，光板文件名按官方惯例落在 picture/ 下
@@ -4258,17 +4306,32 @@ void main() {
     return (hinted.length ? hinted : fallback).sort((a, b) => a.d - b.d).map((x) => x.e2);
   }
   _interactTarget() {
-    const list = this._interactCandidates();
-    if (!list.length) { this._interactSelEnt = null; return null; }
-    if (!list.includes(this._interactSelEnt)) this._interactSelEnt = list[0];
+    const P = this.playerEntity.position;
+    const selected = this._interactSelEnt;
+    if (selected && !selected.destroyed && selected.enableInteract && !selected.isPlayer
+      && selected.position.distance(P) <= (selected.interactRadius || 2)) return selected;
+    let best = null, bestD = 1e9, fallback = null, fallbackD = 1e9;
+    for (const e2 of this.entities) {
+      if (e2.destroyed || !e2.enableInteract || e2.isPlayer) continue;
+      const d = e2.position.distance(P);
+      if (d > (e2.interactRadius || 2)) continue;
+      if (String(e2.interactHint || "").trim()) {
+        if (d < bestD) { best = e2; bestD = d; }
+      } else if (d < fallbackD) { fallback = e2; fallbackD = d; }
+    }
+    this._interactSelEnt = best || fallback;
+    this._interactList = null;
+    this._interactPick = 1;
     return this._interactSelEnt;
   }
   _cycleInteract(dir) {
     const list = this._interactCandidates();
+    this._interactList = list;
     if (!list.length) { this._interactSelEnt = null; return; }
     const cur = list.indexOf(this._interactSelEnt);
     const next = (cur < 0 ? 0 : cur + dir + list.length) % list.length;
     this._interactSelEnt = list[next];
+    this._interactPick = next + 1;
   }
   _nearestInteractable() { return this._interactTarget(); }
   _interactWith(ent) {
@@ -4609,6 +4672,13 @@ void main() {
       panel.appendChild(item);
     }
   }
+  _syncAmbient() {
+    const sample = String(this.ambientSound?.sample || "");
+    if (sample === this._ambientSample) return;
+    this._stopAmbient();
+    this._ambientSample = sample;
+    this._startAmbient();
+  }
   _startAmbient() {
     if (this._ambientAudio) return;
     this._ambientAudio = this._openAudio(this.ambientSound, { loop: true, volume: 0.35 });
@@ -4904,14 +4974,16 @@ void main() {
   _bindQuality() {
     const R = this.e.renderer;
     if (!R || !R.constructor.QUALITY || !this.hud.qualityList) return;
-    const saved = localStorage.getItem("ly.quality") || "balanced";
-    R.setQuality(saved);
+    const saved = localStorage.getItem("ly.quality");
+    const heavyMap = R._largeWorld || (this.e.state.meta?.entities?.length || 0) > 800;
+    const initialQuality = saved || (this.e.state.terrain?.shadows === false ? "large" : heavyMap ? "fast" : "balanced");
+    R.setQuality(initialQuality);
     this.hud.qualityList.innerHTML = "";
     R.constructor.QUALITY_ORDER.forEach((key, i) => {
       const q = R.constructor.QUALITY[key];
       const b = document.createElement("button");
       b.dataset.q = key;
-      b.className = key === saved ? "on" : "";
+      b.className = key === initialQuality ? "on" : "";
       // 档位右边是格数而不是倍率：屏幕本身是 1× 时"2×/3×"是骗人的，
       // 而两个档位都写着 2× 看起来更像坏了。
       b.innerHTML = `<span>${q.label}</span><i class="q-bars">${"<s></s>".repeat(i + 1)}</i>`;
@@ -5105,12 +5177,11 @@ void main() {
     if (tk && tk._t !== this.currentTick) { tk._t = this.currentTick; tk.textContent = String(this.currentTick); }
     const p = this.player, ent = this.playerEntity;
     if (!p || !ent) return;
-    const list = this._interactCandidates();
     const t = this._interactTarget();
     if (this.hud.interact) {
-      const pick = t ? list.indexOf(t) : -1;
+      const count = this._interactList ? this._interactList.length : 0;
       this.hud.interact.textContent = t ? "[E] " + (t.interactHint || t.id)
-        + (list.length > 1 ? ` · ${pick + 1}/${list.length} · [ ]` : "") : "";
+        + (count > 1 ? ` · ${this._interactPick || 1}/${count} · [ ]` : "") : "";
       if (t && t.interactColor) {
         const c = t.interactColor;
         this.hud.interact.style.color = `rgb(${Math.round(clamp01(c.red) * 255)},${Math.round(clamp01(c.green) * 255)},${Math.round(clamp01(c.blue) * 255)})`;

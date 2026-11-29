@@ -176,6 +176,15 @@ export class UiRenderable extends UiNode {
     });
   }
   _cssBase() {
+    const p = this._parentBox();
+    const key = [this.zIndex, this.visible, this._display, this.pointerEventBehavior,
+      this.autoResize, this.size.offset.x, this.size.offset.y, this.size.scale.x, this.size.scale.y,
+      this.position.offset.x, this.position.offset.y, this.position.scale.x, this.position.scale.y,
+      this.anchor.x, this.anchor.y, this.rotation, this.uiScale && this.uiScale.scale,
+      this.backgroundColor.x, this.backgroundColor.y, this.backgroundColor.z, this.backgroundOpacity,
+      p.w, p.h, !!(this._parent && this._parent._scrollContent)].join("|");
+    if (key === this._cssKey) return;
+    this._cssKey = key;
     const st = this.el.style;
     st.zIndex = String(this.zIndex | 0);
     st.display = this.visible ? this._display || "block" : "none";
@@ -183,7 +192,6 @@ export class UiRenderable extends UiNode {
     const peb = this.pointerEventBehavior;
     st.pointerEvents = peb === 0 ? "auto" : (peb === 1 ? "none" : "auto");
     this._swallow = peb === 0 || peb === 2;
-    const p = this._parentBox();
     const w = (this.size.offset.x || 0) + (this.size.scale.x || 0) * p.w;
     const h = (this.size.offset.y || 0) + (this.size.scale.y || 0) * p.h;
     this._w = w; this._h = h;
@@ -204,9 +212,14 @@ export class UiRenderable extends UiNode {
     if (this._display !== "none-always") st.background = cssOf(this.backgroundColor, this.backgroundOpacity);
   }
   _parentBox() {
-    const pe = this._parent && this._parent.el;
-    if (!pe) return { w: innerWidth, h: innerHeight };
-    return { w: pe.clientWidth || innerWidth, h: pe.clientHeight || innerHeight };
+    const p = this._parent;
+    if (!p) return { w: innerWidth, h: innerHeight };
+    const ar = String(p.autoResize || "NONE").toUpperCase();
+    if (ar.includes("X") || ar.includes("Y")) {
+      const pe = p.el;
+      return { w: pe.clientWidth || innerWidth, h: pe.clientHeight || innerHeight };
+    }
+    return { w: p._w == null ? innerWidth : p._w, h: p._h == null ? innerHeight : p._h };
   }
   _apply() { this._cssBase(); }
   _layout() { this._apply(); for (const c of this._children) c._layout(); }
@@ -262,6 +275,13 @@ export class UiText extends UiRenderable {
   _makeEl() { const d = document.createElement("div"); d.style.position = "absolute"; return d; }
   _apply() {
     super._apply();
+    const key = [this.visible, this.textXAlignment, this.textYAlignment, this.textFontSize,
+      this.textFontFamily, this.textLineHeight, this.textColor.x, this.textColor.y, this.textColor.z,
+      this.textOpacity, this.autoWordWrap, this.textStrokeColor.x, this.textStrokeColor.y,
+      this.textStrokeColor.z, this.textStrokeOpacity, this.textStrokeThickness, this.richText,
+      this.textContent].join("|");
+    if (key === this._textKey) return;
+    this._textKey = key;
     const st = this.el.style;
     st.display = this.visible ? "flex" : "none";
     st.alignItems = ALIGN_Y[this.textYAlignment] || "flex-start";
@@ -274,7 +294,10 @@ export class UiText extends UiRenderable {
     st.wordBreak = this.autoWordWrap ? "break-word" : "normal";
     st.webkitTextStroke = this.textStrokeThickness ? `${this.textStrokeThickness}px ${cssOf(this.textStrokeColor, this.textStrokeOpacity)}` : "";
     if (this.richText) { this.el.textContent = ""; this.el.appendChild(sanitizeRich(this.textContent, 0)); }
-    else this.el.textContent = this.textContent == null ? "" : String(this.textContent);
+    else {
+      const text = this.textContent == null ? "" : String(this.textContent);
+      if (this.el.textContent !== text) this.el.textContent = text;
+    }
   }
   _copyInto(dst) {
     super._copyInto(dst);
@@ -381,6 +404,7 @@ export class UiScreen extends UiNode {
   _layout() {
     this.el.style.zIndex = String(this.zIndex | 0);
     this.el.style.display = this.visible ? "block" : "none";
+    if (!this.visible) return;
     for (const c of this._children) c._layout();
   }
   static create(ctx) { return ctx._instantiateScreen(new UiScreen(ctx)); }

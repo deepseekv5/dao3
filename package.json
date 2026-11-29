@@ -1,6 +1,6 @@
 {
   "name": "laoyou-metaverse",
-  "version": "4.2.4",
+  "version": "4.2.5",
   "private": false,
   "description": "老攸元宇宙（dao3复刻）：跑在自己机器上的体素元宇宙。编辑器 + 运行时 + VOXA 建模负责创作，服务端社区负责发布快照、账号、好友、关注与评论。引擎接口层与 dao3.fun 的 GameAPI 语义兼容。零第三方运行时依赖。",
   "type": "module",
@@ -50,6 +50,7 @@
     "test:api": "node test/api.test.mjs",
     "test:particles": "node test/particle-runtime.test.mjs",
     "test:input": "node test/player-input.test.mjs",
+    "test:runtime-performance": "node test/runtime-performance.test.mjs",
     "test:animation": "node test/animation-runtime.test.mjs",
     "test:voxa": "node test/voxa.test.mjs",
     "test:voxa-ui": "node test/voxa-ui.test.mjs",

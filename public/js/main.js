@@ -341,6 +341,7 @@ function restoreSceneModels(meta) {
   // 导入方要在摆完之后才报得出"几个实体没拿到网格"——网格是异步 ensure 的，
   // 不等这一步，toast 只能拿实体数瞎猜（赤碧城 19 个文件撑 34 个实体，就被说成全部缺失）。
   window.__editor && (window.__editor.modelsReady = _restoreChain);
+  return _restoreChain;
 }
 async function applySceneModels(meta) {
   const ents = (meta && meta.entities) || [];
@@ -498,8 +499,8 @@ async function loadMeshAsset(base, root) {
 async function recoverOfficialEntities(meta) {
   if (!meta || (meta.entities && meta.entities.length) || !meta.officialVersionControl) return false;
   try {
-    // 可选增强，不能拖住启动：官方网关不可达时最多等 6 秒
-    const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined;
+    // 官方实体链通常要取两次静态块；冷缓存下 6 秒会截断，启动宁等多一点也不能缺实体。
+    const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
     const got = await io.fetchOfficialEntities({ versionControl: meta.officialVersionControl, entitiesTree: meta.officialEntitiesTree }, meta.branchKey || "", { signal });
     if (!got || !got.entities.length) return false;
     meta.entities = got.entities;
@@ -565,6 +566,8 @@ ctx.notify = toast;
 
 /* ---- 启动 ---- */
 async function boot() {
+  const bootParams = new URLSearchParams(location.search);
+  const directPlay = bootParams.get("play") === "1";
   try { localStorage.setItem("dao3_last_world", worldId); } catch {}
   bootUi.adoptOld();
   // 运行时的角色外观与昵称取自社区账号；没登录就是默认人偶 + "玩家"。
@@ -584,7 +587,7 @@ async function boot() {
   renderer.setWorld(world, state.meta.player && state.meta.player.initialPosition);
   applyTerrain();
   bootUi.title(state.meta.name || worldId);
-  if (world.size() > 2000 && Math.max(world.shape[0], world.shape[2]) > 256) {
+  if (!directPlay && world.size() > 2000 && Math.max(world.shape[0], world.shape[2]) > 256) {
     await renderer.waitForVisibleChunks((progress) => {
       bootUi.stage(46 + progress * 16, `正在生成可见区块 ${Math.round(progress * 100)}%`);
     });
@@ -748,6 +751,7 @@ async function boot() {
   // 没有这个钩子，"取回"就只改了磁盘上的字节，画面上什么都不会变。
   window.__editor.replaceSceneModels = () => applySceneModels(state.meta);
   initFeatures(window.__editor);
+  applyTerrain();
   import("./update-ui.js").then((m) => m.initUpdateUi()).catch(() => {});
   bootUi.stage(82, "正在准备模型队列…");
   // 第一人称中心拾取预览（幽灵方块跟随屏幕中心）
@@ -783,7 +787,7 @@ async function boot() {
   };
   // 首帧会编译 WebGL 着色器；先让遮罩退出，再异步启动，避免把 UI 一起冻住。
   // 启动参数：工作台用 /edit/<新id>?new=1&mode=&X=&Y=&Z=&T=&name= 建图，?play=1 直接进运行模式
-  const q = new URLSearchParams(location.search);
+  const q = bootParams;
   // 从社区详情页进来时带上 pub/title/author，游玩外壳与菜单要知道自己在玩谁的哪张图
   if (q.get("pub")) window.__playMeta = { pubId: q.get("pub"), title: q.get("title") || "", author: q.get("author") || "", from: q.get("from") || "" };
   if (q.get("new") === "1") {
@@ -802,17 +806,26 @@ async function boot() {
   bootUi.stage(88, "正在准备界面…");
   requestAnimationFrame(() => {
     bootUi.done();
-    restoreSceneModels(state.meta);
-    // 实体补齐是可选增强，放到首屏之后再跑：boxproject 源工程本来就没有静态实体时
-    // 以前会在这里 await 官方网关，网关一慢，启动就永远停在"解码体素 100%"。
-    if (!(state.meta.entities && state.meta.entities.length) && state.meta.officialVersionControl) {
-      recoverOfficialEntities(state.meta).then((got) => {
-        if (!got) return;
-        restoreSceneModels(state.meta);
+    const sceneReady = restoreSceneModels(state.meta).then(() => applyTerrain());
+    let playReady = sceneReady;
+    const needOfficialEntities = !(state.meta.entities && state.meta.entities.length) && state.meta.officialVersionControl;
+    if (needOfficialEntities) {
+      const recovered = recoverOfficialEntities(state.meta).then(async (got) => {
+        if (!got) return false;
+        await restoreSceneModels(state.meta);
+        applyTerrain();
         ui && ui.refreshTree && ui.refreshTree();
         updateStatus();
         toast(`已从官方补齐 ${state.meta.entities.length} 个实体`);
-      }).catch(() => {});
+        return true;
+      }).catch(() => false);
+      if (directPlay) playReady = recovered;
+    }
+    if (q.get("play") === "1") {
+      // 昵称和皮肤最多等 2.5 秒；场景模型必须等齐，否则运行时会边加载边生成实体。
+      Promise.race([meReady, new Promise((r) => setTimeout(r, 2500))])
+        .then(() => playReady)
+        .then(() => setTimeout(() => { if (!game || !game.running) enterPlay(); }, 0));
     }
     setTimeout(() => renderer.prepareFirstFrame().then(startRenderer).catch(startRenderer), 0);
     setTimeout(startRenderer, 1500);
@@ -821,12 +834,6 @@ async function boot() {
     io.exportProjectZip({ world, state, name: state.meta.name || worldId, download: true })
       .then(() => toast("已导出项目包"))
       .catch((err) => toast("导出失败: " + (err && err.message || err)));
-  }
-  if (q.get("play") === "1") {
-    // 昵称和皮肤是账号数据，身份接口没回来就起运行时，人会永远顶着"玩家"和默认配色。
-    // 但也不能被一个卡住的请求挡住进门，所以最多等 2.5 秒，超时照样进。
-    Promise.race([meReady, new Promise((r) => setTimeout(r, 2500))])
-      .then(() => setTimeout(() => { if (!game || !game.running) enterPlay(); }, 60));
   }
   // 自动保存（禁用标记供测试/演示标签页使用，避免覆盖磁盘上的种子世界）。
   // 只看 window 不够：测试中途 page.goto/reload 会把全局变量冲掉，而 30 秒的存档周期
