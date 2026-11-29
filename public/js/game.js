@@ -615,6 +615,8 @@ export class GameRuntime {
     for (const ent of this.entities) ent._dispose && ent._dispose();
     for (const [object, visible] of this._hidExternals || []) object.visible = visible;
     this._hidExternals = new Map();
+    for (const [object, visible] of this._extHiddenChildren || []) object.visible = visible;
+    this._extHiddenChildren = new Map();
     this.entities = [];
     this.zones = [];
     this.animations.length = 0;
@@ -3055,11 +3057,20 @@ const ZERO = new GameVector3();
   // 与 5×GameRGBColor(1,1,1)），所以尺寸/颜色要按每个粒子自己的生命比例插值。
   // PointsMaterial 只有一个全局 size 做不到，故自带一个极简点精灵 shader（尺寸单位＝屏幕像素）。
   _initParticles(ent) {
-    if (ent._points) { // 重复初始化要先回收，否则旧点云会留在场景里继续画
+    if (ent._points) {
       ent._points.removeFromParent();
       ent._points.geometry.dispose();
       ent._points.material.dispose();
+      ent._points = null;
     }
+    ent._pbuf = [];
+    ent._pAcc = 0;
+    ent._pCapacity = 0;
+    ent._pRate = 0;
+    ent._pRateAt = 0;
+  }
+  _ensureParticlePoints(ent) {
+    if (ent._points) return ent._points;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(0), 3));
     const mat = new THREE.ShaderMaterial({
@@ -3092,18 +3103,16 @@ void main() {
     pts.frustumCulled = false;
     this.e.renderer.scene.add(pts);
     ent._points = pts;
-    ent._pbuf = [];
-    ent._pAcc = 0;
-    ent._pCapacity = 0;
-    ent._pRate = 0;
-    ent._pRateAt = 0;
+    return pts;
   }
   _stepParticles(ent, dt) {
-    const pts = ent._points;
-    if (!pts) return;
     dt = Math.min(0.1, Math.max(0, dt || 0));
     const buf = ent._pbuf || (ent._pbuf = []);
     const rate = Number.isFinite(+ent.particleRate) ? Math.max(0, +ent.particleRate) : 0;
+    if (rate <= 0 && !buf.length) {
+      if (ent._points && ent._points.visible) ent._points.visible = false;
+      return;
+    }
     const spread = Number.isFinite(+ent.particleRateSpread) ? Math.max(0, +ent.particleRateSpread) : 0;
     const limit = Math.max(1, Math.min(5000, Math.floor(ent.particleLimit || 100)));
     const now = performance.now();
@@ -3145,8 +3154,12 @@ void main() {
       if (![pr.x, pr.y, pr.z, pr.vx, pr.vy, pr.vz].every(Number.isFinite)) { buf[i] = buf[buf.length - 1]; buf.pop(); }
     }
     const n = buf.length;
-    pts.visible = n > 0;
-    if (!n) return;
+    if (!n) {
+      if (ent._points) ent._points.visible = false;
+      return;
+    }
+    const pts = this._ensureParticlePoints(ent);
+    pts.visible = true;
     const g = pts.geometry;
     if (!g.attributes.position || ent._pCapacity < n) {
       const cap = Math.max(n, Math.min(limit, 64));
@@ -3174,6 +3187,17 @@ void main() {
   }
 
   /* ---------------- 网格 / 外观 ---------------- */
+  _hideExternalSource(ent) {
+    if (!ent._external || !ent._obj) return;
+    this._extHiddenChildren = this._extHiddenChildren || new Map();
+    for (const child of ent._obj.children) {
+      if (child === ent._meshHolder) continue;
+      if (!this._extHiddenChildren.has(child)) {
+        this._extHiddenChildren.set(child, child.visible);
+        child.visible = false;
+      }
+    }
+  }
   _setMesh(ent, name) {
     ent._meshName = name || "";
     if (!ent._obj) return;
@@ -3191,6 +3215,7 @@ void main() {
         m.material = Array.isArray(m.material) ? m.material.map((mt) => mt.clone()) : m.material.clone();
       });
       ent._meshHolder.add(clone);
+      this._hideExternalSource(ent);
       if (clone.animations && clone.animations.length) {
         ent._clips = clone.animations;
         ent._mixer = new THREE.AnimationMixer(clone);

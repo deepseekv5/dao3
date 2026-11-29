@@ -36,6 +36,10 @@ const state = {
 };
 let game = null; // GameRuntime 实例
 let gameRuntimeClass = null, gameLogError = null, startingPlay = false;
+const meshAssetPending = new Map();
+const meshAssetQueue = [];
+let meshAssetActive = 0;
+const MESH_ASSET_CONCURRENCY = 3;
 
 const history = new History(world, (touched) => {
   for (const k of touched) { const [x, y, z] = k.split(",").map(Number); renderer.markDirty(x, y, z); }
@@ -419,13 +423,38 @@ async function loadSeedAssets(meta) {
   for (const name of names) if (!state.assets.meshes[name] || !state.assets.meshes[name].object) state.assets.meshes[name] = { lazy: true, scale: 1 };
 }
 
-/** 按需加载单个模型（.gltf/.glb/.vox/.vb），并归一到「XZ 居中、底面为原点」。 */
-async function ensureMeshAsset(base) {
+/** 按需加载单个模型（.gltf/.glb/.vox/.vb），并归一到「XZ 居中、底面为原点」。
+ *  同一模型被几十个实体引用时只解析一次，且全图同时最多解析 3 个，避免进游玩瞬间几十个 glTF 一起阻塞主线程。 */
+function ensureMeshAsset(base) {
   const hit = state.assets && state.assets.meshes && state.assets.meshes[base];
-  if (hit && hit.object) return hit;
+  if (hit && hit.object) return Promise.resolve(hit);
   const root = state.meta && state.meta.assetRoot;
-  if (!root) return null;
+  if (!root) return Promise.resolve(null);
+  if (meshAssetPending.has(base)) return meshAssetPending.get(base);
+  const p = new Promise((resolve) => {
+    meshAssetQueue.push({ base, root, resolve });
+    pumpMeshAssetQueue();
+  });
+  meshAssetPending.set(base, p);
+  return p;
+}
+function pumpMeshAssetQueue() {
+  while (meshAssetActive < MESH_ASSET_CONCURRENCY && meshAssetQueue.length) {
+    const job = meshAssetQueue.shift();
+    meshAssetActive++;
+    loadMeshAsset(job.base, job.root)
+      .catch(() => null)
+      .then((asset) => {
+        meshAssetActive--;
+        meshAssetPending.delete(job.base);
+        job.resolve(asset);
+        pumpMeshAssetQueue();
+      });
+  }
+}
+async function loadMeshAsset(base, root) {
   const set = (object) => { state.assets.meshes[base] = { object, scale: 1 }; return state.assets.meshes[base]; };
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const { GLTFLoader } = await import("../vendor/three/GLTFLoader.js");
   for (const ext of [".gltf", ".glb"]) {
     try {
