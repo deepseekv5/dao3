@@ -587,6 +587,8 @@ export class GameRuntime {
     }
     this._unbindInput();
     for (const ent of this.entities) ent._dispose && ent._dispose();
+    for (const [object, visible] of this._hidExternals || []) object.visible = visible;
+    this._hidExternals = new Map();
     this.entities = [];
     this.zones = [];
     this.animations.length = 0;
@@ -607,6 +609,8 @@ export class GameRuntime {
     this._teardownHud();
     if (this._cliApi) { this._cliApi.teardown(); this._cliApi = null; } // 脚本建的 UI 不跨次运行残留
     r.setWeather({ rain: 0, snow: 0, thunder: 0 });
+    r.setColorLUT("");
+    this._appliedLut = "";
     r.popEnvironmentState && r.popEnvironmentState();   // 先把雾还回编辑器的状态，再让它按原值重算
     e.applyTerrain();
   }
@@ -699,7 +703,7 @@ export class GameRuntime {
       velocity: toVec3(cfg.velocity, new GameVector3()),
       bounds: toVec3(cfg.bounds, new GameVector3(1, 1, 1)),
       mass: cfg.mass ?? 1, friction: cfg.friction ?? 0, restitution: cfg.restitution ?? 0,
-      collides: cfg.collides !== false, gravity: !!cfg.gravity, fixed: cfg.fixed !== false,
+      collides: cfg.collides !== false, gravity: cfg.gravity !== false, fixed: cfg.fixed === true,
       contactForce: new GameVector3(),
       meshInvisible: false, meshColor: new GameRGBAColor(1, 1, 1, 1), meshMetalness: 0,
       meshEmissive: 0, meshShininess: 0, anchorOffset: new GameVector3(),
@@ -709,8 +713,9 @@ export class GameRuntime {
       showEntityName: !!cfg.showEntityName, customName: cfg.customName || "",
       nameRadius: cfg.nameRadius ?? 24, nameColor: new GameRGBColor(1, 1, 1),
       chatSound: null, hurtSound: null, dieSound: null, interactSound: null,
-      particleRate: 0, particleRateSpread: 0, particleLimit: 100, particleColor: [], particleSize: [],
-      particleSizeSpread: 0, particleLifetime: 1, particleLifetimeSpread: 0,
+      particleRate: 0, particleRateSpread: 0, particleLimit: 100,
+      particleColor: [new GameRGBColor(1, 1, 1), new GameRGBColor(1, 1, 1), new GameRGBColor(1, 1, 1), new GameRGBColor(1, 1, 1), new GameRGBColor(1, 1, 1)],
+      particleSize: [1, 1, 1, 1, 1], particleSizeSpread: 0, particleLifetime: 10, particleLifetimeSpread: 0,
       particleVelocity: new GameVector3(), particleVelocitySpread: new GameVector3(),
       particleDamping: 0, particleAcceleration: new GameVector3(), particleNoise: 0,
       particleNoiseFrequency: 1, particleTarget: null, particleTargetWeight: 0,
@@ -742,18 +747,14 @@ export class GameRuntime {
       ent._channels.Destroy.fire({ tick: rt.currentTick, entity: ent });
     };
     ent._dispose = () => {
-      if (ent._points) { r.scene.remove(ent._points); ent._points.geometry.dispose(); ent._points = null; }
+      if (ent._points) { r.scene.remove(ent._points); ent._points.geometry.dispose(); ent._points.material.dispose(); ent._points = null; }
       rt.tags && rt.tags.remove(ent);
       if (!ent._obj) return;
       if (ent._external) {
-        // 外部对象（编辑器摆好的场景模型）不能从场景里摘走——它属于地图，
-        // 摘了就回不来。但 destroy() 必须**看起来**生效：官方赛车模板的
-        // `entity.destroy(); // 摧毁检查点, 因为我们只需要index和bounds`
-        // 就是靠这句把 5 块红白检查点板子从赛道上清掉，原来只隐藏了逻辑实体、
-        // 网格照旧杵在画面里。改成游玩期间隐藏，退出时由 stopPlay 还原。
+        // 外部对象属于编辑器场景，运行期 destroy 只隐藏，退出时按原可见性恢复。
+        rt._hidExternals = rt._hidExternals || new Map();
+        if (!rt._hidExternals.has(ent._obj)) rt._hidExternals.set(ent._obj, ent._obj.visible);
         ent._obj.visible = false;
-        rt._hidExternals = rt._hidExternals || [];
-        if (!rt._hidExternals.includes(ent._obj)) rt._hidExternals.push(ent._obj);
         return;
       }
       if (ent._obj.parent) ent._obj.parent.remove(ent._obj);
@@ -861,8 +862,8 @@ export class GameRuntime {
       jumpAccelerationFactor: PLAYER_DEFAULTS.jumpAccelerationFactor, doubleJumpPower: PLAYER_DEFAULTS.doubleJumpPower,
       moveState: GamePlayerMoveState.FALL, walkState: GamePlayerWalkState.NONE,
       swapInputDirection: false, reverseInputDirection: GameInputDirection.NONE, disableInputDirection: GameInputDirection.NONE,
-      walkButton: true, runButton: true, crouchButton: true, jumpButton: true, doubleJumpButton: true, flyButton: true,
-      action0Button: true, action1Button: true,
+      walkButton: false, runButton: false, crouchButton: false, jumpButton: false, doubleJumpButton: false, flyButton: false,
+      action0Button: false, action1Button: false,
       cameraMode: GameCameraMode.FOLLOW, cameraEntity: ent, cameraTarget: new GameVector3(),
       cameraUp: new GameVector3(0, 1, 0), cameraPosition: new GameVector3(),
       cameraFreezedAxis: GameCameraFreezedAxis.NONE,
@@ -1174,7 +1175,7 @@ export class GameRuntime {
       if (c === "keyt" || c === "enter") { ev.preventDefault(); rt.openChat(); return; }
       if (c === "space" && !ev.repeat) {
         rt._jumpBuf = 0.14;
-        if (!rt._grounded && rt.player.enableDoubleJump) rt._doubleJumpButton = true;
+        if (!rt._grounded && rt.player.enableDoubleJump) { rt._doubleJumpButton = true; rt.player.doubleJumpButton = true; }
       }
       if (c === "keyf" && rt.player.canFly) rt._toggleFly();
       // ev.repeat：长按会连发 keydown，Press 只该在真正按下那一刻响一次
@@ -1287,6 +1288,10 @@ export class GameRuntime {
     document.removeEventListener("contextmenu", this._onCtx);
     this._unbindTouch();
     for (const k in this._keys) this._keys[k] = false;
+    if (this.player) {
+      for (const k of ["walkButton", "runButton", "crouchButton", "jumpButton", "doubleJumpButton", "flyButton", "action0Button", "action1Button"])
+        this.player[k] = false;
+    }
   }
   _setKey(code, down) {
     const k = this._keys;
@@ -1297,6 +1302,13 @@ export class GameRuntime {
     else if (code === "shiftleft" || code === "shiftright") k.shift = down;
     else if (code === "controlleft" || code === "controlright") k.ctrl = down;
     else if (code === "space") k.space = down;
+    if (!this.player) return;
+    const joy = this._joy || {};
+    this.player.walkButton = !!(k.w || k.a || k.s || k.d || Math.hypot(joy.x || 0, joy.y || 0) > 0.12);
+    this.player.runButton = !!k.shift;
+    this.player.crouchButton = !!(k.shift || k.ctrl);
+    this.player.jumpButton = !!k.space;
+    if (code === "keyf") this.player.flyButton = !!down;
   }
   _syncLockHint() {
     const el = document.getElementById("gameLockHint");
@@ -1347,6 +1359,7 @@ export class GameRuntime {
       if (len > R) { dx = dx / len * R; dy = dy / len * R; }
       setKnob(dx, dy);
       rt._joy = { x: dx / R, y: dy / R };
+      if (rt.player) rt.player.walkButton = Math.hypot(dx, dy) > R * 0.12;
     };
     this._ts = (ev) => {
       if (rt._floatEdit) return;
@@ -1360,6 +1373,7 @@ export class GameRuntime {
     this._te = (ev) => {
       if (ev.pointerId !== joyId) return;
       joyId = null; rt._joy = { x: 0, y: 0 }; setKnob(0, 0);
+      if (rt.player) rt.player.walkButton = false;
     };
     this._floatGrabs = [];
     for (const id of ["joyBase", "tbtns"]) {
@@ -1392,11 +1406,13 @@ export class GameRuntime {
       el.addEventListener("click", cl, true);
       rt._touchBtns.push([el, dn, uf, cl]);
     };
-    hold("tJump", () => { rt._touchJump = true; rt._jumpBuf = 0.14; if (!rt._grounded && rt.player.enableDoubleJump) rt._doubleJumpButton = true; rt._firePress(GameButtonType.JUMP, true); },
+    hold("tJump", () => { rt._touchJump = true; rt._jumpBuf = 0.14; if (!rt._grounded && rt.player.enableDoubleJump) { rt._doubleJumpButton = true; rt.player.doubleJumpButton = true; } rt._firePress(GameButtonType.JUMP, true); },
       () => { rt._touchJump = false; rt._firePress(GameButtonType.JUMP, false); });
-    hold("tCrouch", () => { rt._keys.ctrl = true; }, () => { rt._keys.ctrl = false; });
-    hold("tRun", () => { rt._keys.shift = true; }, () => { rt._keys.shift = false; });
-    hold("tFly", () => rt._toggleFly());
+    hold("tCrouch", () => { rt._keys.ctrl = true; rt._firePress(GameButtonType.CROUCH, true); },
+      () => { rt._keys.ctrl = false; rt._firePress(GameButtonType.CROUCH, false); });
+    hold("tRun", () => { rt._keys.shift = true; rt._firePress(GameButtonType.RUN, true); },
+      () => { rt._keys.shift = false; rt._firePress(GameButtonType.RUN, false); });
+    hold("tFly", () => { rt.player.flyButton = true; rt._toggleFly(); }, () => { rt.player.flyButton = false; });
     hold("tInteract", () => rt._tryInteract());
     hold("tActionA", () => rt._firePress(GameButtonType.ACTION0, true), () => rt._firePress(GameButtonType.ACTION0, false));
     hold("tActionB", () => rt._firePress(GameButtonType.ACTION1, true), () => rt._firePress(GameButtonType.ACTION1, false));
@@ -1588,7 +1604,7 @@ export class GameRuntime {
   }
   _toggleFly() {
     const p = this.player;
-    if (!p.canFly || !p.flyButton) return;
+    if (!p.canFly) return;
     p.flying = !p.flying;
     // 步行/飞行是两套布局，切换时必须重铺一次，否则飞行键还停在步行的位置上
     this._applyGamepadLayout();
@@ -1599,6 +1615,13 @@ export class GameRuntime {
   _firePress(button, pressed) {
     const rt = this, p = this.player, ent = this.playerEntity;
     if (!p) return;
+    const buttonState = {
+      [GameButtonType.WALK]: "walkButton", [GameButtonType.RUN]: "runButton",
+      [GameButtonType.CROUCH]: "crouchButton", [GameButtonType.JUMP]: "jumpButton",
+      [GameButtonType.DOUBLE_JUMP]: "doubleJumpButton", [GameButtonType.FLY]: "flyButton",
+      [GameButtonType.ACTION0]: "action0Button", [GameButtonType.ACTION1]: "action1Button",
+    }[button];
+    if (buttonState) p[buttonState] = !!pressed;
     const wantRay = button === GameButtonType.ACTION0 || button === GameButtonType.ACTION1;
     const ray = wantRay ? rt.raycastFromEyes(8) : rt._emptyRay();
     const data = { tick: rt.currentTick, entity: ent, position: ent.position.clone(), button, pressed, raycast: ray };
@@ -1737,7 +1760,7 @@ export class GameRuntime {
     this._rebuildSolids();
     if (p && ent && !ent.destroyed) this._stepPlayer(p, ent);
     for (const e2 of [...this.entities]) {
-      if (e2.destroyed || e2.isPlayer || e2.fixed || !e2.collides) continue;
+      if (e2.destroyed || e2.isPlayer || e2.fixed) continue;
       this._stepBody(e2);
     }
     this._syncEntityContacts();
@@ -1938,6 +1961,7 @@ const ZERO = new GameVector3();
       }
     }
     this._doubleJumpButton = false;
+    if (p.doubleJumpButton) p.doubleJumpButton = false;
     // 可变跳高：上升途中松开跳跃键就一次砍掉一半上升速度，点按小跳、长按满跳。
     // 只削一次（随即清掉 _jumpPhase）——每帧都削的话轻点就等于没跳。
     if (this._jumpPhase && vy > 0 && !this._keys.space && !this._touchJump) { vy *= 0.5; this._jumpPhase = false; }
@@ -2017,7 +2041,7 @@ const ZERO = new GameVector3();
     e2.velocity.z *= 1 - this.airFriction;
     const b = e2.bounds;
     const by = Math.abs(b.y), yOff = -by; // 实体 position 是盒心，碰撞盒底在 position.y - 半高
-    const res = this._moveEntity(e2, e2.velocity.x, e2.velocity.y, e2.velocity.z, Math.abs(b.x), by * 2, false, null, yOff);
+    const res = this._moveEntity(e2, e2.velocity.x, e2.velocity.y, e2.velocity.z, Math.abs(b.x), by * 2, !e2.collides, null, yOff);
     const rest = e2.restitution || 0;
     if (res.blockedY) {
       e2.velocity.y = Math.abs(e2.velocity.y) * rest * 0.5 > 0.02 ? -e2.velocity.y * rest : 0;
@@ -2883,6 +2907,7 @@ const ZERO = new GameVector3();
       fogHeightOffset: this.fogHeightOffset, fogHeightFalloff: this.fogHeightFalloff,
       glow: 0.9 + night * 0.5,
     });
+    const snowTexture = env.snowTexture ?? this.snowTexture;
     r.setWeather({
       rain: env.rainEnabled ? env.rainDensity : this.rainDensity,
       snow: env.snowEnabled ? env.snowDensity : this.snowDensity,
@@ -2891,12 +2916,19 @@ const ZERO = new GameVector3();
       wind: this.e.state.terrain?.weatherLevels?.wind ?? 0,
       // 官方雨雪的尺寸/颜色/速度/方向都得进画面，不能只剩密度一个旋钮
       rainColor: env.rainEnabled ? env.rainColor : this.rainColor,
-      rainSizeLo: this.rainSizeLo, rainSizeHi: this.rainSizeHi,
-      rainSpeed: env.rainSpeed ?? this.rainSpeed, rainDirection: this.rainDirection, rainInterference: this.rainInterference,
+      rainSizeLo: env.rainSizeLo ?? this.rainSizeLo, rainSizeHi: env.rainSizeHi ?? this.rainSizeHi,
+      rainSpeed: env.rainSpeed ?? this.rainSpeed, rainDirection: env.rainDirection ?? this.rainDirection,
+      rainInterference: env.rainInterference ?? this.rainInterference,
       snowColor: env.snowEnabled ? env.snowColor : this.snowColor,
-      snowSizeLo: this.snowSizeLo, snowSizeHi: this.snowSizeHi,
-      snowFallSpeed: this.snowFallSpeed, snowSpinSpeed: this.snowSpinSpeed, snowTexture: this.snowTexture,
+      snowSizeLo: env.snowSizeLo ?? this.snowSizeLo, snowSizeHi: env.snowSizeHi ?? this.snowSizeHi,
+      snowFallSpeed: env.snowFallSpeed ?? this.snowFallSpeed, snowSpinSpeed: env.snowSpinSpeed ?? this.snowSpinSpeed,
+      snowTexture: snowTexture ? this._assetUrl(snowTexture) : "",
     });
+    const lut = this.player?.colorLUT || "";
+    if (lut !== this._appliedLut) {
+      this._appliedLut = lut;
+      r.setColorLUT(lut ? this._assetUrl(lut) : "");
+    }
     for (const s of this._sounds) s._applyVolume();
   }
 
@@ -2966,16 +2998,18 @@ const ZERO = new GameVector3();
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(0), 3));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uRatio: { value: Math.max(1, window.devicePixelRatio || 1) } },
+      uniforms: { uRatio: { value: Math.max(1, window.devicePixelRatio || 1) }, uScale: { value: 360 } },
       vertexShader: `
 attribute vec3 aCol;
 attribute float aSize;
 uniform float uRatio;
+uniform float uScale;
 varying vec3 vCol;
 void main() {
   vCol = aCol;
-  gl_PointSize = clamp(aSize * uRatio, 1.0, 256.0);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = clamp(aSize * uRatio * uScale / max(1.0, -mv.z), 0.0, 256.0);
+  gl_Position = projectionMatrix * mv;
 }`,
       fragmentShader: `
 varying vec3 vCol;
@@ -2983,8 +3017,10 @@ void main() {
   float a = smoothstep(0.5, 0.28, length(gl_PointCoord - vec2(0.5)));
   if (a < 0.02) discard;
   gl_FragColor = vec4(vCol, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`,
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, blending: THREE.NormalBlending,
     });
     const pts = new THREE.Points(g, mat);
     pts.visible = false;
@@ -2993,60 +3029,83 @@ void main() {
     ent._points = pts;
     ent._pbuf = [];
     ent._pAcc = 0;
+    ent._pCapacity = 0;
+    ent._pRate = 0;
+    ent._pRateAt = 0;
   }
   _stepParticles(ent, dt) {
     const pts = ent._points;
     if (!pts) return;
-    const rate = ent.particleRate || 0;
-    if (rate <= 0) {
-      pts.visible = false;
-      if (ent._pbuf.length) ent._pbuf.length = 0;
-      return;
+    dt = Math.min(0.1, Math.max(0, dt || 0));
+    const buf = ent._pbuf || (ent._pbuf = []);
+    const rate = Number.isFinite(+ent.particleRate) ? Math.max(0, +ent.particleRate) : 0;
+    const spread = Number.isFinite(+ent.particleRateSpread) ? Math.max(0, +ent.particleRateSpread) : 0;
+    const limit = Math.max(1, Math.min(5000, Math.floor(ent.particleLimit || 100)));
+    const now = performance.now();
+    if (rate > 0 && now - (ent._pRateAt || 0) >= 1000) {
+      ent._pRate = rate + Math.random() * spread;
+      ent._pRateAt = now;
     }
-    pts.visible = true;
-    const limit = Math.min(800, ent.particleLimit || 100);
-    const buf = ent._pbuf;
-    // 官方：每秒产生 [rate, rate+rateSpread) 个；用累加器，否则低速率会被每帧向上取整放大
-    ent._pAcc = (ent._pAcc || 0) + (rate + Math.random() * (ent.particleRateSpread || 0)) * dt;
-    let make = Math.floor(ent._pAcc);
-    ent._pAcc -= make;
-    while (make-- > 0 && buf.length < limit) buf.push(newParticle(ent));
-    while (buf.length > limit) buf.shift();
-    const acc = toVec3(ent.particleAcceleration), damp = ent.particleDamping || 0;
-    const noise = ent.particleNoise || 0, nf = ent.particleNoiseFrequency || 1;
-    const target = ent.particleTarget, tw = ent.particleTargetWeight || 0;
-    const n = buf.length;
-    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), siz = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
+    if (rate > 0) {
+      ent._pAcc = (ent._pAcc || 0) + (ent._pRate || rate) * dt;
+      let make = Math.floor(ent._pAcc);
+      ent._pAcc -= make;
+      while (make-- > 0 && buf.length < limit) buf.push(newParticle(ent));
+      if (buf.length > limit) buf.splice(0, buf.length - limit);
+    }
+    const acc = toVec3(ent.particleAcceleration);
+    const damp = Number.isFinite(+ent.particleDamping) ? +ent.particleDamping : 0;
+    const noise = Number.isFinite(+ent.particleNoise) ? Math.max(0, +ent.particleNoise) : 0;
+    const nf = Number.isFinite(+ent.particleNoiseFrequency) ? Math.abs(+ent.particleNoiseFrequency) : 60;
+    const target = ent.particleTarget, tw = Number.isFinite(+ent.particleTargetWeight) ? +ent.particleTargetWeight : 0;
+    const targetPos = target && (target.position || target);
+    for (let i = buf.length - 1; i >= 0; i--) {
       const pr = buf[i];
       pr.t += dt;
-      if (pr.t > pr.life) Object.assign(pr, newParticle(ent));
+      if (pr.t >= pr.life) { buf[i] = buf[buf.length - 1]; buf.pop(); continue; }
       const k = pr.t / pr.life;
       pr.vx += acc.x * dt; pr.vy += acc.y * dt; pr.vz += acc.z * dt;
       if (noise) {
-        const s = Math.sin(pr.t * nf + pr.seed) * noise * dt;
-        pr.vx += s; pr.vz -= s;
+        const s = noise * dt;
+        pr.vx += (Math.random() - 0.5) * s; pr.vy += (Math.random() - 0.5) * s; pr.vz += (Math.random() - 0.5) * s;
       }
-      if (tw && target && target.position) {
-        pr.vx += (target.position.x - pr.x - ent.position.x) * tw * dt;
-        pr.vy += (target.position.y - pr.y - ent.position.y) * tw * dt;
-        pr.vz += (target.position.z - pr.z - ent.position.z) * tw * dt;
+      if (tw && targetPos) {
+        pr.vx += (targetPos.x - pr.x) * tw * dt;
+        pr.vy += (targetPos.y - pr.y) * tw * dt;
+        pr.vz += (targetPos.z - pr.z) * tw * dt;
       }
-      if (damp) { const d = Math.max(0, 1 - damp * dt); pr.vx *= d; pr.vy *= d; pr.vz *= d; }
+      const d = damp < 0 ? 1 + Math.min(1, -damp * dt) * (1 - k) : Math.max(0, 1 - damp * dt);
+      pr.vx *= d; pr.vy *= d; pr.vz *= d;
       pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.z += pr.vz * dt;
-      pos[i * 3] = ent.position.x + pr.x;
-      pos[i * 3 + 1] = ent.position.y + pr.y;
-      pos[i * 3 + 2] = ent.position.z + pr.z;
-      const c = sampleRamp(ent.particleColor, k) || [1, 0.6, 0.2];
-      col[i * 3] = clamp01(c[0]); col[i * 3 + 1] = clamp01(c[1]); col[i * 3 + 2] = clamp01(c[2]);
-      const sz = sampleRampNum(ent.particleSize, k);
-      siz[i] = Math.max(1, (sz == null ? 6 : sz) + (pr.sizeAdd || 0));
+      if (![pr.x, pr.y, pr.z, pr.vx, pr.vy, pr.vz].every(Number.isFinite)) { buf[i] = buf[buf.length - 1]; buf.pop(); }
     }
+    const n = buf.length;
+    pts.visible = n > 0;
+    if (!n) return;
     const g = pts.geometry;
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("aCol", new THREE.BufferAttribute(col, 3));
-    g.setAttribute("aSize", new THREE.BufferAttribute(siz, 1));
+    if (!g.attributes.position || ent._pCapacity < n) {
+      const cap = Math.max(n, Math.min(limit, 64));
+      ent._pCapacity = cap;
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute("aCol", new THREE.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
+    }
+    const pos = g.attributes.position.array, col = g.attributes.aCol.array, siz = g.attributes.aSize.array;
+    const colors = Array.isArray(ent.particleColor) ? ent.particleColor : [ent.particleColor];
+    const sizes = Array.isArray(ent.particleSize) ? ent.particleSize : [ent.particleSize];
+    for (let i = 0; i < n; i++) {
+      const pr = buf[i], k = pr.t / pr.life;
+      pos[i * 3] = pr.x; pos[i * 3 + 1] = pr.y; pos[i * 3 + 2] = pr.z;
+      const c = sampleRamp(colors, k) || [1, 1, 1];
+      col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
+      const sz = sampleRampNum(sizes, k);
+      siz[i] = Math.max(0, (sz == null ? 1 : sz) + (pr.sizeAdd || 0));
+    }
+    g.attributes.position.needsUpdate = true;
+    g.attributes.aCol.needsUpdate = true;
+    g.attributes.aSize.needsUpdate = true;
     g.setDrawRange(0, n);
+    pts.material.uniforms.uScale.value = Math.max(1, (this.e.renderer.renderer.domElement.clientHeight || 700) * 0.5);
   }
 
   /* ---------------- 网格 / 外观 ---------------- */
@@ -3062,6 +3121,10 @@ void main() {
     const asset = (this.assets.meshes || {})[base];
     const attach = (object) => {
       const clone = object.clone(true);
+      clone.traverse((m) => {
+        if (!m.material) return;
+        m.material = Array.isArray(m.material) ? m.material.map((mt) => mt.clone()) : m.material.clone();
+      });
       ent._meshHolder.add(clone);
       if (clone.animations && clone.animations.length) {
         ent._clips = clone.animations;
@@ -3076,7 +3139,8 @@ void main() {
         ent._meshLoadingBase = base;
         Promise.resolve(this.assets.ensureMesh(base)).then((loaded) => {
           ent._meshLoadingBase = "";
-          if (loaded?.object && !ent.destroyed && ent._meshName === base) attach(loaded.object);
+          const current = String(ent._meshName || "").replace(/.*[\\/]/, "").replace(/\.(vb|vox|glb|gltf|fbx|obj)$/i, "");
+          if (loaded?.object && !ent.destroyed && current === base) attach(loaded.object);
         }).catch(() => { ent._meshLoadingBase = ""; });
       }
       return;
@@ -3108,6 +3172,12 @@ void main() {
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mt of mats) {
         if (mt.color && col && col.red !== undefined) mt.color.setRGB(clamp01(col.red), clamp01(col.green), clamp01(col.blue));
+        const alpha = clamp01(col?.alpha ?? 1);
+        const transparent = alpha < 0.999;
+        if (mt.opacity !== alpha) mt.opacity = alpha;
+        if (mt.transparent !== transparent || mt.depthWrite === transparent) {
+          mt.transparent = transparent; mt.depthWrite = !transparent; mt.needsUpdate = true;
+        }
         if (mt.isMeshStandardMaterial) {
           mt.metalness = ent.meshMetalness || 0;
           mt.roughness = clamp01(1 - (ent.meshShininess || 0));
@@ -3732,8 +3802,7 @@ void main() {
           meshOffset: src.meshOffset, anchorOffset: src.anchorOffset, showEntityName: src.showEntityName,
           customName: src.customName, nameColor: src.nameColor, nameRadius: src.nameRadius,
           showHealthBar: src.showHealthBar, showDamage: src.showDamage, enableDamage: src.enableDamage,
-          particleRate: src.particleRate, particleLifetime: src.particleLifetime,
-          particleColor: src.particleColor, particleSize: src.particleSize, interactColor: src.interactColor,
+          ...GameRuntime.particleConfigOf(src), interactColor: src.interactColor,
         } : (cfg || {});
         const ent = rt._makeEntity({
           id: src ? undefined : c.id, tags: c.tags, position: c.position, bounds: c.bounds, velocity: c.velocity,
@@ -3743,8 +3812,8 @@ void main() {
         });
         for (const k of ["meshColor", "meshMetalness", "meshEmissive", "meshShininess", "meshScale", "meshOrientation",
           "meshOffset", "anchorOffset", "showEntityName", "customName", "nameColor", "nameRadius", "showHealthBar",
-          "showDamage", "enableDamage",
-          "particleRate", "particleLifetime", "particleColor", "particleSize", "interactColor"]) if (c[k] !== undefined) ent[k] = c[k];
+          "showDamage", "enableDamage", "interactColor"]) if (c[k] !== undefined) ent[k] = c[k];
+        Object.assign(ent, GameRuntime.particleConfigOf(c));
         return ent;
       },
       querySelector: (sel) => rt._query(sel)[0] || null,
@@ -4388,17 +4457,36 @@ void main() {
   // color0..4 / size0..4 是「把存活期五等分」的阶段取值；颜色是 ×1000 的定点数
   // （官方默认白色 = {r:1000,g:1000,b:1000} → GameRGBColor(1,1,1)），尺寸本身就是 1。
   // 未使用的阶段官方写全 0，若照单收成 5 档，粒子会按 白→黑 渐变掉，所以只收有值的档。
+  static particleConfigOf(c = {}) {
+    const out = {};
+    for (const k of ["particleRate", "particleRateSpread", "particleLimit", "particleLifetime", "particleLifetimeSpread",
+      "particleSizeSpread", "particleDamping", "particleNoise", "particleNoiseFrequency", "particleTarget", "particleTargetWeight"]) {
+      if (c[k] !== undefined) out[k] = c[k];
+    }
+    if (c.particleColor !== undefined) out.particleColor = Array.isArray(c.particleColor) ? c.particleColor : [c.particleColor];
+    if (c.particleSize !== undefined) out.particleSize = Array.isArray(c.particleSize) ? c.particleSize : [c.particleSize];
+    for (const k of ["particleVelocity", "particleVelocitySpread", "particleAcceleration"]) {
+      if (c[k] !== undefined) out[k] = toVec3(c[k]);
+    }
+    return out;
+  }
   static particleFrom(p) {
     if (!p || (!p.rate && !p.rateSpread)) return null;
-    const colors = [0, 1, 2, 3, 4].map((i) => p["color" + i])
-      .filter((c) => c && (c.r || c.g || c.b)).map((c) => [c.r / 1000, c.g / 1000, c.b / 1000]);
-    const sizes = [0, 1, 2, 3, 4].map((i) => p["size" + i]).filter((s) => typeof s === "number" && s > 0);
+    const raw = [0, 1, 2, 3, 4].map((i) => {
+      const c = p["color" + i] || {};
+      return [Number(c.r) || 0, Number(c.g) || 0, Number(c.b) || 0];
+    });
+    const max = Math.max(...raw.flat().map(Math.abs));
+    const scale = max > 100 ? 1000 : max > 1 ? max : 1;
+    const colors = raw.map((c) => new GameRGBColor(c[0] / scale, c[1] / scale, c[2] / scale));
+    const sizes = [0, 1, 2, 3, 4].map((i) => Number(p["size" + i]) || 0);
     return {
-      rate: p.rate || 0, rateSpread: p.rateSpread || 0, limit: p.limit || 100,
-      lifetime: p.lifetime ?? 1, lifetimeSpread: p.lifetimeSpread || 0, damping: p.damping || 0,
+      rate: p.rate || 0, rateSpread: p.rateSpread || 0, limit: p.limit ?? 100,
+      lifetime: p.lifetime ?? 10, lifetimeSpread: p.lifetimeSpread || 0, damping: p.damping || 0,
       acceleration: p.acceleration, noise: p.noiseAmpl || 0, noiseFrequency: p.noiseFreq || 1,
       velocity: p.velocity, velocitySpread: p.velocitySpread,
       color: colors, size: sizes, sizeSpread: p.sizeSpread || 0,
+      target: p.target || null, targetWeight: p.targetWeight || 0,
     };
   }
   /* ---------------- 录音与录音回放（官方 client.media） ---------------- */

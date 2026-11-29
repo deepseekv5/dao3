@@ -85,8 +85,8 @@ function rows() {
 /** 官方资源表的目录名 → 我们落盘用的目录名。 */
 function normKey(k) {
   return String(k).replace(/^mesh\//i, "models/").replace(/^audios?\//i, "audio/")
-    .replace(/^(pictures?|images?|ui)\//i, "pictures/").replace(/^luts?\//i, "luts/")
-    .replace(/^(parts?|snow)\//i, "parts/");
+    .replace(/^(pictures?|images?|ui)\//i, "picture/").replace(/^luts?\//i, "lut/")
+    .replace(/^(parts?|snow)\//i, "part/");
 }
 
 /**

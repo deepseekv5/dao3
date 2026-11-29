@@ -290,8 +290,18 @@ export function pickEnv(z) {
   return any ? out : null;
 }
 export function colorTriple(c) {
-  if (c instanceof GameRGBColor) return [clamp01(Math.abs(c.red) > 1 ? c.red / 8 : c.red), clamp01(Math.abs(c.green) > 1 ? c.green / 8 : c.green), clamp01(Math.abs(c.blue) > 1 ? c.blue / 8 : c.blue)];
-  if (Array.isArray(c)) { const m = Math.max(...c.map(Math.abs)) || 1; return c.map((v) => clamp01(Math.abs(v) / (m > 1 ? m : 1))); }
+  if (c instanceof GameRGBColor) {
+    const vals = [c.red, c.green, c.blue].map((v) => Math.abs(Number(v) || 0));
+    const max = Math.max(...vals);
+    const scale = max > 100 ? 1000 : max > 1 ? max : 1;
+    return vals.map((v) => clamp01(v / scale));
+  }
+  if (Array.isArray(c)) {
+    const vals = c.map((v) => Math.abs(Number(v) || 0));
+    const max = Math.max(...vals);
+    const scale = max > 100 ? 1000 : max > 1 ? max : 1;
+    return vals.map((v) => clamp01(v / scale));
+  }
   return [1, 1, 1];
 }
 // 官方 meshColor 是 GameRGBAColor（0..1）。脚本侧可能写 {red,green,blue}、{r,g,b,a}、
@@ -332,19 +342,18 @@ export function sampleRampNum(arr, k) {
   return arr[a] + (arr[b] - arr[a]) * (i - a);
 }
 export function newParticle(ent) {
-  const spread = (v) => v || 0;
+  const spread = (v) => Number.isFinite(+v) ? Math.max(0, +v) : 0;
   const pv = toVec3(ent.particleVelocity), pvs = toVec3(ent.particleVelocitySpread);
-  const life = Math.max(0.05, (ent.particleLifetime || 1) + (Math.random() - 0.5) * 2 * spread(ent.particleLifetimeSpread));
-  // 官方文档没写粒子速度的单位（d.ts 只说"粒子速度"），这个换算系数是本实现的标定值：
-  // 让 particleVelocity=1 在 60fps 下看起来是 1 格/秒。不要当成官方口径传给脚本作者。
-  const speed = 60 / TICK_MS;
+  const life = Math.max(0.01, (Number.isFinite(+ent.particleLifetime) ? +ent.particleLifetime : 10) + Math.random() * spread(ent.particleLifetimeSpread));
+  const origin = ent.position || { x: 0, y: 0, z: 0 };
   return {
     t: 0, life,
-    x: (Math.random() - 0.5) * 0.4, y: (Math.random() - 0.5) * 0.4, z: (Math.random() - 0.5) * 0.4,
-    vx: (pv.x + (Math.random() - 0.5) * 2 * pvs.x) * speed,
-    vy: (pv.y + (Math.random() - 0.5) * 2 * pvs.y) * speed,
-    vz: (pv.z + (Math.random() - 0.5) * 2 * pvs.z) * speed,
-    // 官方：particleSizeSpread 是「每个粒子」抽一次 [0, spread) 的随机数，再逐段加到 particleSize 上
+    x: origin.x + (Math.random() - 0.5) * 0.4,
+    y: origin.y + (Math.random() - 0.5) * 0.4,
+    z: origin.z + (Math.random() - 0.5) * 0.4,
+    vx: pv.x + (Math.random() - 0.5) * 2 * pvs.x,
+    vy: pv.y + (Math.random() - 0.5) * 2 * pvs.y,
+    vz: pv.z + (Math.random() - 0.5) * 2 * pvs.z,
     sizeAdd: Math.random() * spread(ent.particleSizeSpread),
     seed: Math.random() * 100,
   };

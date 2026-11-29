@@ -179,6 +179,7 @@ const MIME = {
   ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8", ".png": "image/png",
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+  ".part": "image/png", ".lut": "image/png",
   ".svg": "image/svg+xml", ".ico": "image/x-icon", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
   ".wasm": "application/wasm", ".gz": "application/gzip", ".map": "application/json",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf",

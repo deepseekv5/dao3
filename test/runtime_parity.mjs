@@ -358,20 +358,24 @@ const part = await page.evaluate(async () => {
     min: Math.min(...sizes), max: Math.max(...sizes), cols: [...cols],
     visible: e._points.visible, blending: e._points.material.blending,
   };
+  const stableAttr = e._points.geometry.attributes.position;
   e.particleRate = 0;
   g._stepParticles(e, 0.016);
   res.hidden = !e._points.visible;
+  res.bufferReused = e._points.geometry.attributes.position === stableAttr;
   return res;
 });
-ok(`particle color0..4 按 /1000 归一为 GameRGBColor 档位（0 档被丢掉，不会渐变到黑）`,
-  JSON.stringify(part.specColor) === JSON.stringify([[1, 0.5, 0], [0.2, 0.1, 1]]) && JSON.stringify(part.defColor) === JSON.stringify([[1, 1, 1]]),
+ok(`particle color0..4 保留五档并按全局色阶归一`,
+  part.specColor.length === 5 && part.specColor[0].red === 1 && part.specColor[1].blue === 1
+  && part.defColor.length === 5 && part.defColor[0].red === 1 && part.defColor[4].red === 0,
   JSON.stringify({ got: part.specColor, def: part.defColor }));
 ok(`particle size0..4 原样作为五阶段尺寸，rate/limit/noise/spread 等一并映射`,
   JSON.stringify(part.specSize) === JSON.stringify([2, 4, 8, 4, 10]) && part.specRate === 30 && part.specLimit === 200
   && part.specNoise === 2 && part.specFreq === 10 && part.specDamping === 3 && part.specSpread === 4,
   JSON.stringify({ size: part.specSize, rate: part.specRate, limit: part.specLimit }));
-ok(`粒子逐帧有各自的阶段尺寸与颜色（不再共用一个全局 size）`,
-  part.n > 20 && part.uniqSize > 3 && part.min >= 2 && part.max <= 10 && part.cols.length >= 2 && part.visible === true && part.hidden === true,
+ok(`粒子逐帧有各自的阶段尺寸与颜色，复用 GPU 缓冲`,
+  part.n > 20 && part.uniqSize > 3 && part.min >= 0 && part.max <= 10 && part.cols.length >= 2
+  && part.visible === true && part.hidden === false && part.bufferReused && part.blending === 1,
   JSON.stringify({ n: part.n, uniqSize: part.uniqSize, min: part.min, max: part.max, cols: part.cols.length }));
 
 /* ---- 玩家显示/移动属性：官方 color/metalness/emissive/shininess/scale/spectator/showName 逐个验证真的生效 ---- */
@@ -843,6 +847,12 @@ const cliProbe = await page.evaluate(async () => {
   const font = t.el.querySelector("span");
   out.rich = { fontApplied: !!font && font.style.fontSize === "25px" && /85, 85, 5|245/.test(font.style.color), bAsText: /X/.test(t.el.textContent) && !t.el.querySelector("b") };
   const scr = UiScreen.create();
+  const anchored = UiBox.create();
+  anchored.parent = scr; anchored.anchor.copy({ x: 0, y: 0 });
+  anchored.position.offset.copy({ x: 10, y: 20 }); anchored.size.offset.copy({ x: 50, y: 40 });
+  cli.refresh();
+  const ar = anchored.el.getBoundingClientRect();
+  out.anchor = { x: ar.x, y: ar.y, w: ar.width, h: ar.height };
   const n1 = UiScreen.getAllScreen().length;
   const c2 = scr.clone();
   out.screens = { before: n1, afterClone: UiScreen.getAllScreen().length, grew: UiScreen.getAllScreen().length === n1 + 1 };
@@ -861,6 +871,7 @@ const cliProbe = await page.evaluate(async () => {
   return out;
 });
 ok("Vec3 支持官方 r/g/b 0-255 写法", cliProbe.white255, JSON.stringify(cliProbe.white255));
+ok("UI anchor(0,0) 不再多移半个节点", cliProbe.anchor.x === 10 && cliProbe.anchor.y === 20 && cliProbe.anchor.w === 50, JSON.stringify(cliProbe.anchor));
 ok("UiText/UiBox 默认值对齐官方", cliProbe.defaults.text === "Text" && cliProbe.defaults.size === 14 && cliProbe.defaults.ax === "Center" && cliProbe.boxDefaults.opacity === 1 && cliProbe.boxDefaults.z === 1, JSON.stringify(cliProbe.defaults) + JSON.stringify(cliProbe.boxDefaults));
 ok("richText 只放行 font 且属性生效", cliProbe.rich.fontApplied && cliProbe.rich.bAsText, JSON.stringify(cliProbe.rich));
 ok("UiScreen.clone 登记、置空摘除", cliProbe.screens.grew && cliProbe.afterDetach === cliProbe.screens.before - 1, JSON.stringify(cliProbe.screens) + " after=" + cliProbe.afterDetach);

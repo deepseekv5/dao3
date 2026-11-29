@@ -16,7 +16,14 @@ export class EventEmitter {
     return this;
   }
   off(type, listener) { return this.remove(type, listener); }
-  removeAll(type, listener) { if (type == null) this._m.clear(); else this.remove(type, listener || null); return this; }
+  removeAll(type, listener) {
+    if (type == null) { this._m.clear(); return this; }
+    const a = this._m.get(type);
+    if (!a) return this;
+    if (listener) this.remove(type, listener);
+    else this._m.delete(type);
+    return this;
+  }
   emit(type, event) {
     const a = this._m.get(type); if (!a) return;
     for (const rec of a.slice()) {
@@ -191,10 +198,9 @@ export class UiRenderable extends UiNode {
     if (inFlow) { st.marginLeft = x + "px"; st.marginTop = y + "px"; st.left = st.top = ""; }
     else { st.left = x + "px"; st.top = y + "px"; st.marginLeft = st.marginTop = ""; }
     const sc = this.uiScale && this.uiScale.scale != null ? this.uiScale.scale : 1;
-    // 官方：旋转始终绕几何中心，与 anchor 无关，角度夹在 -179..180
     const rot = Math.max(-179, Math.min(180, +this.rotation || 0));
-    st.transformOrigin = "0 0";
-    st.transform = `translate(-50%, -50%) rotate(${rot}deg) translate(50%, 50%) translate(${-50 + (this.anchor.x || 0) * -100}%, ${-50 + (this.anchor.y || 0) * -100}%) scale(${sc})`;
+    st.transformOrigin = "50% 50%";
+    st.transform = `translate(${-(this.anchor.x || 0) * 100}%, ${-(this.anchor.y || 0) * 100}%) rotate(${rot}deg) scale(${sc})`;
     if (this._display !== "none-always") st.background = cssOf(this.backgroundColor, this.backgroundOpacity);
   }
   _parentBox() {
@@ -251,7 +257,7 @@ export class UiText extends UiRenderable {
     this.textXAlignment = "Center"; this.textYAlignment = "Center";
     this.autoWordWrap = false; this.textLineHeight = 1.2;
     this.textStrokeColor = new Vec3(0, 0, 0); this.textStrokeOpacity = 1; this.textStrokeThickness = 0;
-    this.textFontFamily = 0;
+    this.textFontFamily = 0; this.textOpacity = 1;
   }
   _makeEl() { const d = document.createElement("div"); d.style.position = "absolute"; return d; }
   _apply() {
@@ -261,7 +267,8 @@ export class UiText extends UiRenderable {
     st.alignItems = ALIGN_Y[this.textYAlignment] || "flex-start";
     st.justifyContent = ALIGN_X[this.textXAlignment] === "center" ? "center" : ALIGN_X[this.textXAlignment] === "right" ? "flex-end" : "flex-start";
     st.font = `${this.textFontSize || 16}px/${this.textLineHeight || 1.4} ${FONTS[this.textFontFamily] || "inherit"}`.trim();
-    st.color = cssOf(this.textColor, 1);
+    st.color = cssOf(this.textColor, this.textOpacity);
+    st.opacity = String(Math.max(0, Math.min(1, this.textOpacity == null ? 1 : this.textOpacity)));
     st.textAlign = ALIGN_X[this.textXAlignment] || "left";
     st.whiteSpace = this.autoWordWrap ? "normal" : "pre";
     st.wordBreak = this.autoWordWrap ? "break-word" : "normal";
@@ -276,6 +283,7 @@ export class UiText extends UiRenderable {
     dst.autoWordWrap = this.autoWordWrap; dst.textLineHeight = this.textLineHeight;
     dst.textStrokeColor.copy(this.textStrokeColor); dst.textStrokeOpacity = this.textStrokeOpacity;
     dst.textStrokeThickness = this.textStrokeThickness; dst.textFontFamily = this.textFontFamily;
+    dst.textOpacity = this.textOpacity;
     return dst;
   }
   static create(ctx) { return ctx._instantiate(new UiText(undefined, ctx)); }
@@ -382,7 +390,10 @@ export class UiScreen extends UiNode {
 export function createClientApi({ getCanvas, lockPointer, unlockPointer, render3dChanged, resolveSrc }) {
   const rootEl = document.createElement("div");
   rootEl.id = "clientUiRoot";
-  rootEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:58;overflow:hidden;font-family:inherit";
+  rootEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:59;overflow:hidden;font-family:inherit";
+  const placeholderStyle = document.createElement("style");
+  placeholderStyle.textContent = "#clientUiRoot input::placeholder{color:var(--ph);opacity:1}";
+  rootEl.appendChild(placeholderStyle);
   const api = {
     input: {
       uiEvents: new EventEmitter(),
@@ -482,6 +493,7 @@ export function createClientApi({ getCanvas, lockPointer, unlockPointer, render3
       if (d.backgroundOpacity != null) node.backgroundOpacity = +d.backgroundOpacity;
       if (d.rotation != null) node.rotation = +d.rotation;
       if (d.zIndex != null) node.zIndex = +d.zIndex;
+      if (d.autoResize != null) node.autoResize = ["NONE", "X", "Y", "XY"][+d.autoResize] || String(d.autoResize).toUpperCase();
       if (d.visible != null) node.visible = !!d.visible;
       if (d.pointerEventBehavior != null) node.pointerEventBehavior = +d.pointerEventBehavior;
       if (d.clipsDescendants) node.el.style.overflow = "hidden";
@@ -492,7 +504,11 @@ export function createClientApi({ getCanvas, lockPointer, unlockPointer, render3
       if ("textXAlignment" in node) node.textXAlignment = ["Left", "Center", "Right"][+d.textXAlignment] || "Left";
       if ("textYAlignment" in node) node.textYAlignment = ["Top", "Center", "Bottom"][+d.textYAlignment] || "Top";
       if ("textLineHeight" in node) node.textLineHeight = +d.textLineHeight || 1.2;
+      if ("textOpacity" in node) node.textOpacity = d.textOpacity == null ? 1 : +d.textOpacity;
       if ("autoWordWrap" in node) node.autoWordWrap = !!d.autoWordWrap;
+      if ("placeholder" in node) node.placeholder = String(d.placeholder || "");
+      if ("placeholderColor" in node) node.placeholderColor = color(d.placeholderColor);
+      if ("placeholderOpacity" in node) node.placeholderOpacity = d.placeholderOpacity == null ? 1 : +d.placeholderOpacity;
       if ("image" in node) node.image = d.image || "";
       if ("imageOpacity" in node) node.imageOpacity = d.imageOpacity == null ? 1 : +d.imageOpacity;
       if ("imageDisplayMode" in node) node.imageDisplayMode = +d.imageDisplayMode || 0;

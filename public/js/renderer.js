@@ -24,11 +24,17 @@ class TypedBuffer {
 // 官方颜色既可能是 {red,green,blue}(0~1)，也可能是 {r,g,b}，统一成 THREE.Color
 function colorOf(c, fallbackHex) {
   const out = new THREE.Color(fallbackHex);
+  if (Array.isArray(c)) { out.setRGB(clamp01(c[0]), clamp01(c[1]), clamp01(c[2])); return out; }
   if (!c || typeof c !== "object") return out;
   const r = c.red ?? c.r, g = c.green ?? c.g, b = c.blue ?? c.b;
   if (r == null && g == null && b == null) return out;
   out.setRGB(clamp01(r), clamp01(g), clamp01(b));
   return out;
+}
+function colorAlpha(c, fallback = 1) {
+  if (Array.isArray(c)) return clamp01(c.length > 3 ? c[3] : fallback);
+  if (!c || typeof c !== "object") return fallback;
+  return clamp01(c.alpha ?? c.a ?? fallback);
 }
 
 const CHUNK = 32;
@@ -509,21 +515,43 @@ vec2 fxTileRect(float t){
     if (!this._weatherInit) return;
     this._rainPts.visible = this.weather.rain > 0;
     this._snowPts.visible = this.weather.snow > 0;
-    const span = (v, d) => (Number.isFinite(+v) && +v > 0 ? +v : d);
     if (this._rain) {
       const R = this._rain;
       R.pts.material.color.copy(colorOf(X.rainColor, 0xbfc9cc));
-      R.pts.material.size = span(X.rainSizeLo, 0.07);
-      R.pts.material.opacity = clamp01(0.45 + this.weather.rain * 0.5);
+      R.pts.material.opacity = clamp01((0.45 + this.weather.rain * 0.5) * colorAlpha(X.rainColor, 1));
       this._setPointCount(R, Math.round(200 + this.weather.rain * 2400));
+      this._setWeatherSizes(R, X.rainSizeLo, X.rainSizeHi, 0.07);
     }
     if (this._snow) {
       const S = this._snow;
       S.pts.material.color.copy(colorOf(X.snowColor, 0xffffff));
-      S.pts.material.size = span(X.snowSizeLo, 0.16);
-      S.pts.material.opacity = clamp01(0.5 + this.weather.snow * 0.45);
+      S.pts.material.opacity = clamp01((0.5 + this.weather.snow * 0.45) * colorAlpha(X.snowColor, 1));
       this._setPointCount(S, Math.round(150 + this.weather.snow * 1900));
+      this._setWeatherSizes(S, X.snowSizeLo, X.snowSizeHi, 0.16);
     }
+    this._applySnowTexture();
+  }
+  _setWeatherSizes(R, lo, hi, fallback) {
+    const a = R.geo.attributes.aSize;
+    if (!a) return;
+    const low = Number.isFinite(+lo) && +lo > 0 ? +lo : fallback;
+    const high = Number.isFinite(+hi) && +hi > low ? +hi : low;
+    for (let i = 0; i < a.count; i++) a.array[i] = low + Math.random() * (high - low);
+    a.needsUpdate = true;
+  }
+  _applySnowTexture() {
+    if (!this._snow) return;
+    const url = String(this.wx?.snowTexture || "");
+    if (url === this._snowTextureUrl) return;
+    this._snowTextureUrl = url;
+    const mat = this._snow.pts.material;
+    if (!url) { mat.map = null; mat.alphaTest = 0; mat.needsUpdate = true; return; }
+    new THREE.TextureLoader().load(url, (tex) => {
+      if (url !== this._snowTextureUrl) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      mat.map = tex; mat.alphaTest = 0.02; mat.needsUpdate = true;
+    }, undefined, () => { if (url === this._snowTextureUrl) { mat.map = null; mat.alphaTest = 0; mat.needsUpdate = true; } });
   }
   // 密度控制粒子数：按需扩缩缓冲区，避免为了调密度而每次重建几何
   _setPointCount(R, want) {
@@ -534,15 +562,20 @@ vec2 fxTileRect(float t){
   _initWeather() {
     this._weatherInit = true;
     const mk = (n, size, color, opacity) => {
-      const pos = new Float32Array(n * 3);
+      const pos = new Float32Array(n * 3), sizes = new Float32Array(n).fill(1);
+      const c = this.camera.position;
       for (let i = 0; i < n; i++) {
-        pos[i * 3] = (Math.random() - 0.5) * 70;
-        pos[i * 3 + 1] = -16 + Math.random() * 40;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * 70;
+        pos[i * 3] = c.x + (Math.random() - 0.5) * 70;
+        pos[i * 3 + 1] = c.y - 16 + Math.random() * 40;
+        pos[i * 3 + 2] = c.z + (Math.random() - 0.5) * 70;
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      const mat = new THREE.PointsMaterial({ size, color, transparent: true, opacity, depthWrite: false, sizeAttenuation: true });
+      geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+      const mat = new THREE.PointsMaterial({ size: 1, color, transparent: true, opacity, depthWrite: false, sizeAttenuation: true });
+      mat.onBeforeCompile = (shader) => {
+        shader.vertexShader = "attribute float aSize;\n" + shader.vertexShader.replace("gl_PointSize = size;", "gl_PointSize = size * aSize;");
+      };
       const pts = new THREE.Points(geo, mat);
       pts.visible = false;
       pts.frustumCulled = false;
@@ -559,19 +592,23 @@ vec2 fxTileRect(float t){
     const c = this.camera.position;
     if (this.weather.rain > 0) {
       const R = this._rain, p = R.pos, n = R.n;
-      const dir = Array.isArray(X.rainDirection) ? X.rainDirection : [0, -1, 0];
-      const sp = (X.rainSpeed || 24) * (0.6 + this.weather.rain * 0.9);
-      const fall = sp * dt * (dir[1] < 0 ? 1 : -1);
-      const side = sp * dt * Math.abs(dir[0] || 0) * 0.6 + this.weather.wind * 9 * dt;
-      const interference = X.rainInterference == null ? 0.04 : X.rainInterference;
+      const dir = Array.isArray(X.rainDirection) ? X.rainDirection : [0, 1, 0];
+      const sp = (Number.isFinite(+X.rainSpeed) ? Math.abs(+X.rainSpeed) : 24) * (0.6 + this.weather.rain * 0.9);
+      const vertical = -Math.abs(Number(dir[1]) || 1);
+      const sideX = (Number(dir[0]) || 0) * sp + this.weather.wind * 9;
+      const sideZ = (Number(dir[2]) || 0) * sp;
+      const interference = Number.isFinite(+X.rainInterference) ? +X.rainInterference : 0.04;
       for (let i = 0; i < n; i++) {
-        p[i * 3 + 1] -= fall;
-        p[i * 3] += (side + (Math.random() - 0.5) * interference) * 0.3;
-        if (p[i * 3 + 1] < c.y - 16) {
+        p[i * 3 + 1] += vertical * sp * dt;
+        p[i * 3] += (sideX + (Math.random() - 0.5) * interference * sp) * dt;
+        p[i * 3 + 2] += sideZ * dt;
+        if (p[i * 3 + 1] < c.y - 16 || p[i * 3 + 1] > c.y + 30) {
           p[i * 3 + 1] = c.y + 26;
           p[i * 3] = c.x + (Math.random() - 0.5) * 72;
           p[i * 3 + 2] = c.z + (Math.random() - 0.5) * 72;
         }
+        if (Math.abs(p[i * 3] - c.x) > 40) p[i * 3] = c.x - Math.sign(p[i * 3] - c.x) * 36;
+        if (Math.abs(p[i * 3 + 2] - c.z) > 40) p[i * 3 + 2] = c.z - Math.sign(p[i * 3 + 2] - c.z) * 36;
       }
       R.geo.attributes.position.needsUpdate = true;
     }
@@ -587,6 +624,8 @@ vec2 fxTileRect(float t){
           p[i * 3] = c.x + (Math.random() - 0.5) * 72;
           p[i * 3 + 2] = c.z + (Math.random() - 0.5) * 72;
         }
+        if (Math.abs(p[i * 3] - c.x) > 40) p[i * 3] = c.x - Math.sign(p[i * 3] - c.x) * 36;
+        if (Math.abs(p[i * 3 + 2] - c.z) > 40) p[i * 3 + 2] = c.z - Math.sign(p[i * 3 + 2] - c.z) * 36;
       }
       S.geo.attributes.position.needsUpdate = true;
     }
@@ -599,6 +638,7 @@ vec2 fxTileRect(float t){
           this._flashT = 0.3;
           this._hemiBase = this.hemi.intensity;
           this._fillBase = this.fill.intensity;
+          this.strikeLightning(c.x + (Math.random() - 0.5) * 30, c.y + 24, c.z + (Math.random() - 0.5) * 30);
           this._thunderT = 1.5 + Math.random() * 3.5;
         } else {
           this._thunderT = 0.3 + Math.random() * 0.6;
@@ -1415,6 +1455,59 @@ vec2 fxTileRect(float t){
       this.controls.update();
     }
   }
+  setColorLUT(url) {
+    const next = String(url || "");
+    if (next === (this._lutUrl || "")) return;
+    this._lutUrl = next;
+    if (!next) { this._lutTexture = null; return; }
+    new THREE.TextureLoader().load(next, (tex) => {
+      if (next !== this._lutUrl) { tex.dispose(); return; }
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      this._lutTexture = tex;
+    }, undefined, () => { if (next === this._lutUrl) this._lutTexture = null; });
+  }
+  _renderLut(camera) {
+    if (!this._lutTexture) { this.renderer.setRenderTarget(null); this.renderer.render(this.scene, camera); return; }
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (!this._lutTarget || this._lutTarget.width !== size.x || this._lutTarget.height !== size.y) {
+      this._lutTarget?.dispose();
+      this._lutTarget = new THREE.WebGLRenderTarget(size.x, size.y, { depthBuffer: true });
+    }
+    if (!this._lutPost) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { tDiffuse: { value: this._lutTarget.texture }, tLut: { value: this._lutTexture } },
+        vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+        fragmentShader: `
+uniform sampler2D tDiffuse;
+uniform sampler2D tLut;
+varying vec2 vUv;
+vec3 lookup(vec3 c){
+  float b=clamp(c.b,0.0,0.999999)*15.999;
+  float tile=floor(b);
+  vec2 origin=vec2(mod(tile,16.0),floor(tile/16.0));
+  vec2 local=vec2(clamp(c.r,0.0,0.999999),1.0-clamp(c.g,0.0,0.999999))*15.0+0.5;
+  return texture2D(tLut,(origin*16.0+local)/vec2(256.0,16.0)).rgb;
+}
+void main(){
+  vec4 src=texture2D(tDiffuse,vUv);
+  gl_FragColor=vec4(lookup(src.rgb),src.a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+        depthTest: false, depthWrite: false, toneMapped: false,
+      });
+      this._lutPost = new THREE.Scene();
+      this._lutPost.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+      this._lutCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    }
+    this._lutPost.children[0].material.uniforms.tLut.value = this._lutTexture;
+    this.renderer.setRenderTarget(this._lutTarget);
+    this.renderer.render(this.scene, camera);
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this._lutPost, this._lutCamera);
+  }
   prepareFirstFrame() {
     return this.renderer.compileAsync(this.scene, this.activeCam || this.camera);
   }
@@ -1446,7 +1539,7 @@ vec2 fxTileRect(float t){
       if (this._render3d === false) return;
       const camera = this.activeCam || this.camera;
       this.sky.position.copy(camera.position);
-      this.renderer.render(this.scene, camera);
+      this._renderLut(camera);
     };
     loop();
   }
