@@ -264,6 +264,8 @@ export class GameRuntime {
     if (this.running) return;
     this.running = true;
     this.ready = false;
+    this._playerJoined = false;
+    this._firingPlayerJoin = false;
     const yieldToUi = () => new Promise((resolve) => setTimeout(resolve, 0));
     this.paused = false;      // 上一次运行留下的暂停态不能带进这一次
     const e = this.e, r = e.renderer;
@@ -339,23 +341,49 @@ export class GameRuntime {
     this._setupHud();
     this._bindInput();
     document.body.classList.add("playing");
-    this._scriptTable = (scripts || []).map((f) => ({ name: f.name || "index.js", code: f.code || "", entry: f }));
+    const allScripts = scripts || [];
+    const seenScripts = new Set(), uniqueScripts = [];
+    for (const f of allScripts) {
+      const key = f.path || f.name || "index.js";
+      if (seenScripts.has(key)) continue;
+      seenScripts.add(key);
+      uniqueScripts.push(f);
+    }
+    this._scriptTable = uniqueScripts.map((f) => ({ name: f.name || "index.js", code: f.code || "", entry: f }));
     this._modules = new Map();
     this._moduleLoading = new Set();
+    this._scriptClient = new Map();
+    this._scriptJobs = new Set();
     this._remoteApi = null;
-    consoleDiv(this.hud.console, "已载入 " + (scripts || []).length + " 个脚本文件", "info");
+    consoleDiv(this.hud.console, "已载入 " + uniqueScripts.length + " 个脚本文件"
+      + (allScripts.length > uniqueScripts.length ? "，忽略 " + (allScripts.length - uniqueScripts.length) + " 个重名副本" : ""), "info");
     // 出生点被纠正过一定要说：静默把人从天上挪到地面，作者会以为自己的坐标没生效
     if (this._spawnNotice) consoleDiv(this.hud.console, this._spawnNotice, "warn");
     // 官方包通过 scriptAssets.type 区分服务端/客户端，并且只有 index.js/clientIndex.js 是入口；
-    // 其它文件由 require/import 按需加载。旧存档没有 entry 标记时保持“全部执行”的兼容行为。
-    const entryScripts = (scripts || []).some((f) => f.entry)
-      ? (scripts || []).filter((f) => f.entry)
-      : (scripts || []);
+    // 其它文件由 require/import 按需加载。旧存档没有 entry 标记时按官方入口名推断，
+    // 再退化为“全部执行”，避免把模块文件当入口重复跑。
+    const hasEntryFlag = uniqueScripts.some((f) => f.entry);
+    const canonicalEntry = (f) => /^(client)?index\.js$/i.test(f.name || "");
+    const entryScripts = hasEntryFlag
+      ? uniqueScripts.filter((f) => f.entry)
+      : uniqueScripts.some(canonicalEntry) ? uniqueScripts.filter(canonicalEntry)
+      : uniqueScripts;
     for (const f of entryScripts) {
-      this.runScript(f.name || "index.js", f.code || "", f);
+      try {
+        await Promise.race([
+          this.runScript(f.name || "index.js", f.code || "", f),
+          new Promise((resolve) => setTimeout(resolve, 8000)),
+        ]);
+      } catch { /* 单个脚本失败不应阻止整张图进入运行 */ }
       await yieldToUi();
     }
-    this._channels.PlayerJoin.fire({ tick: 0, entity: this.playerEntity });
+    await this._drainScriptJobs();
+    this._firingPlayerJoin = true;
+    try { this._channels.PlayerJoin.fire({ tick: 0, entity: this.playerEntity }); }
+    finally {
+      this._firingPlayerJoin = false;
+      this._playerJoined = true;
+    }
     if (this.playerJoinSound) this._playAt(this.playerJoinSound, this.playerEntity.position);
     if (this.ambientSound) this._startAmbient();
     this._initNet();
@@ -697,6 +725,10 @@ export class GameRuntime {
   _makeEntity(cfg = {}) {
     const rt = this, r = this.e.renderer;
     const pos = toVec3(cfg.position || cfg.pos, new GameVector3(...rt._topAt(8, 8)));
+    if (![pos.x, pos.y, pos.z].every(Number.isFinite)) {
+      const top = rt._topAt(8, 8);
+      pos.set(top[0] + 0.5, top[1] + 0.02, top[2] + 0.5);
+    }
     const ent = {
       id: cfg.id != null ? String(cfg.id) : "ent" + rt.entities.length,
       position: pos,
@@ -1002,6 +1034,7 @@ export class GameRuntime {
     this._yaw = 0; this._pitch = DEFAULT_PITCH; this._tYaw = 0; this._tPitch = DEFAULT_PITCH;
     this._vy = 0; this._grounded = false; this._coyote = 0; this._jumpBuf = 0;
     this._doubleJumpUsed = false; this._jumpPhase = false; this._bob = 0; this._landShake = 0;
+    this._jumpBaseY = null; this._flipT = 0;
     this._stepAccum = 0;
     this._prevP = null; this._camDist = null; this._camLift = null; this._camFrameLift = null;
     this._frameScaleCache = null;
@@ -1172,6 +1205,7 @@ export class GameRuntime {
       rt.player._channels.KeyDown.fire({ tick: rt.currentTick, keyCode: keyCodeOf(ev) });
       if (c === "space" || c.startsWith("arrow")) ev.preventDefault();
       if (c === "keye") rt._tryInteract();
+      if (c === "bracketleft" || c === "bracketright") { ev.preventDefault(); rt._cycleInteract(c === "bracketright" ? 1 : -1); return; }
       if (c === "keyt" || c === "enter") { ev.preventDefault(); rt.openChat(); return; }
       if (c === "space" && !ev.repeat) {
         rt._jumpBuf = 0.14;
@@ -1198,6 +1232,7 @@ export class GameRuntime {
         else rt._togglePause();
         return;
       }
+      if (c === "escape" && rt._dialogResolve) { rt._closeDialog(true); return; }
       if (c === "escape" && rt._storeOpen) { rt._toggleStore(false); return; }
       // 面板开着时 Esc 先关面板，不会一路穿到游戏菜单
       if (c === "escape" && rt.hud && rt.hud.chatPanel && rt.hud.chatPanel.classList.contains("show")) { rt.setChatPanel(false); return; }
@@ -1774,7 +1809,10 @@ export class GameRuntime {
       const b = e2.bounds;
       if (!b || !b.x || !b.y || !b.z) continue;
       const o = e2.anchorOffset;
-      out.push({ ent: e2, x: e2.position.x + (o ? o.x : 0), y: e2.position.y + (o ? o.y : 0), z: e2.position.z + (o ? o.z : 0), bx: Math.abs(b.x), by: Math.abs(b.y), bz: Math.abs(b.z) });
+      const x = e2.position.x + (o ? o.x : 0), y = e2.position.y + (o ? o.y : 0), z = e2.position.z + (o ? o.z : 0);
+      const bx = Math.abs(b.x), by = Math.abs(b.y), bz = Math.abs(b.z);
+      if (![x, y, z, bx, by, bz].every(Number.isFinite)) continue;
+      out.push({ ent: e2, x, y, z, bx, by, bz });
     }
     this._solids = out;
   }
@@ -1792,6 +1830,7 @@ export class GameRuntime {
     const out = [];
     for (const s of this._solids || []) {
       if (s.ent === exclude) continue;
+      if (![s.x, s.y, s.z, s.bx, s.by, s.bz].every(Number.isFinite)) continue;
       if (exclude && this._collisionFiltered(exclude, s.ent)) continue;
       if (Math.abs(s.x - x) > s.bx + half) continue;
       if (Math.abs(s.z - z) > s.bz + half) continue;
@@ -1814,7 +1853,8 @@ export class GameRuntime {
   }
   // 官方 GameEntityContact{other,force,axis} + onEntityContact/onEntitySeparate（世界与实体两级）
   _syncEntityContacts() {
-    const list = this.entities.filter((e2) => !e2.destroyed);
+    const list = this.entities.filter((e2) => !e2.destroyed
+      && [e2.position.x, e2.position.y, e2.position.z, e2.bounds.x, e2.bounds.y, e2.bounds.z].every(Number.isFinite));
     if (list.length < 2) return;
     const now = new Map(list.map((a) => [a, new Set()]));
     const UP = { x: 0, y: 1, z: 0 };
@@ -1874,6 +1914,10 @@ const ZERO = new GameVector3();
     return { x, z, moving: len > 1e-6 };
   }
   _stepPlayer(p, ent) {
+    if (![ent.position.x, ent.position.y, ent.position.z].every(Number.isFinite)) {
+      this._respawn("坐标异常");
+      return;
+    }
     // 物理是 15.6Hz 的定步 tick，渲染是 rAF 的 ~60Hz。镜头若直接盯 tick 之后的
     // ent.position，就会以 64ms 为步长一格一格地蹦（跑 0.4 格/tick、跳 0.5 格/tick），
     // 这正是"走路跑步跳跃都在晃"的主因。这里记下本 tick 的起点，渲染层按
@@ -1940,13 +1984,21 @@ const ZERO = new GameVector3();
         // 和加到初速（过不了 2 格墙），两条路径都已删掉。
         vy = p.jumpPower * JUMP_V_SCALE;
         this._jumpPhase = true;
+        this._jumpBaseY = ent.position.y;
         this._jumpBuf = 0;
         this._coyote = 0;
         this._doubleJumpUsed = false;
         this._fireButtonEvent(GameButtonType.JUMP);
       } else if (this._doubleJumpButton && p.enableDoubleJump && !this._doubleJumpUsed && p.doubleJumpPower > 0) {
-        vy = p.doubleJumpPower * JUMP_V_SCALE;
+        const gMag = Math.abs(this.gravity) || 0.1;
+        const singlePeak = (p.jumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag);
+        const doublePeak = singlePeak + (p.doubleJumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag);
+        const baseY = Number.isFinite(this._jumpBaseY) ? this._jumpBaseY : ent.position.y;
+        const targetPeak = (Number.isFinite(this._jumpBaseY) ? doublePeak : (p.doubleJumpPower * JUMP_V_SCALE) ** 2 / (2 * gMag));
+        const remain = Math.max(0.2, targetPeak - Math.max(0, ent.position.y - baseY));
+        vy = Math.max(vy, Math.sqrt(2 * gMag * remain));
         this._doubleJumpUsed = true;
+        this._flipT = 0.42;
         this._fireButtonEvent(GameButtonType.DOUBLE_JUMP);
         this._playAt(p.doubleJumpSound, ent.position);
       } else if ((this._grounded || this._coyote > 0) && p.jumpPower <= 0) {
@@ -1962,9 +2014,6 @@ const ZERO = new GameVector3();
     }
     this._doubleJumpButton = false;
     if (p.doubleJumpButton) p.doubleJumpButton = false;
-    // 可变跳高：上升途中松开跳跃键就一次砍掉一半上升速度，点按小跳、长按满跳。
-    // 只削一次（随即清掉 _jumpPhase）——每帧都削的话轻点就等于没跳。
-    if (this._jumpPhase && vy > 0 && !this._keys.space && !this._touchJump) { vy *= 0.5; this._jumpPhase = false; }
     if (vy <= 0) this._jumpPhase = false;
     this._vy = vy;
     ent.velocity.y = vy;
@@ -1972,6 +2021,7 @@ const ZERO = new GameVector3();
     const wasGrounded = this._grounded, prevVy = vy;
     const res = this._moveEntity(ent, ent.velocity.x, ent.velocity.y, ent.velocity.z, half, height, p.spectator, p);
     this._grounded = res.grounded;
+    if (this._grounded) { this._jumpBaseY = null; this._flipT = 0; }
     if (res.blockedX) ent.velocity.x = 0;
     if (res.blockedZ) ent.velocity.z = 0;
     if (res.blockedY) this._vy = 0;
@@ -2033,9 +2083,14 @@ const ZERO = new GameVector3();
     }
     // 掉出世界（y<0，世界底就是 0）立刻回到出生点，与 movementBounds 是两回事
     if (ent.position.y < 0) this._respawn();
-    if (ent.position.y > this.e.world.shape[1] + 12) this._respawn("飞出世界上限");
+    else if (ent.position.y > this.e.world.shape[1] + 12) this._respawn("飞出世界上限");
+    else if (![ent.position.x, ent.position.y, ent.position.z].every(Number.isFinite)) this._respawn("坐标异常");
   }
   _stepBody(e2) {
+    if (![e2.position.x, e2.position.y, e2.position.z].every(Number.isFinite)) {
+      e2.velocity.set(0, 0, 0);
+      return;
+    }
     if (e2.gravity) e2.velocity.y += this.gravity;
     e2.velocity.x *= 1 - this.airFriction;
     e2.velocity.z *= 1 - this.airFriction;
@@ -2082,8 +2137,8 @@ const ZERO = new GameVector3();
         if (left.length) {
           if (axis === "y" && amt < 0) {
             let top = -Infinity;
-            for (const s of left) top = Math.max(top, s.y + s.by);
-            p.y = top - yOff;
+            for (const s of left) if (Number.isFinite(s.y) && Number.isFinite(s.by)) top = Math.max(top, s.y + s.by);
+            if (Number.isFinite(top)) p.y = top - yOff;
           }
           return true;
         }
@@ -2272,11 +2327,16 @@ const ZERO = new GameVector3();
     this._vy = 0;
     this._grounded = false;
     this._prevP = null;
+    this._jumpBaseY = null;
+    this._flipT = 0;
     ent.velocity.set(0, 0, 0);
     ent.hp = ent.maxHp;
     p.dead = false;
     this._playAt(p.spawnSound, ent.position);
-    this._chatLine(reason === "死亡" ? "你倒下了，已回到出生点" : reason === "手动" ? "已回到出生点" : "掉出世界，已回到出生点", "#e0b968", "sys");
+    this._chatLine(reason === "死亡" ? "你倒下了，已回到出生点"
+      : reason === "手动" ? "已回到出生点"
+      : reason === "坐标异常" ? "检测到异常坐标，已回到出生点"
+      : "掉出世界，已回到出生点", "#e0b968", "sys");
     const ev = { tick: this.currentTick, entity: ent };
     p._channels.Respawn.fire(ev);
     this._channels.Respawn.fire(ev);
@@ -2286,6 +2346,7 @@ const ZERO = new GameVector3();
   _updateCamera(dt) {
     const r = this.e.renderer, p = this.player, ent = this.playerEntity;
     if (!p || !ent) return;
+    if (![ent.position.x, ent.position.y, ent.position.z].every(Number.isFinite)) return;
     const k = clamp(dt * 22, 0, 1);
     this._yaw += (this._tYaw - this._yaw) * k;
     this._pitch += (this._tPitch - this._pitch) * k;
@@ -2595,6 +2656,10 @@ const ZERO = new GameVector3();
     for (const k of ["head", "body", "armL", "armR"]) {
       if (base[k] != null) parts[k].position.y = base[k] + bob;
     }
+    if (ent._flipT > 0) {
+      ent._flipT = Math.max(0, ent._flipT - dt);
+      av.rotation.x = (1 - ent._flipT / 0.42) * Math.PI * 2;
+    } else if (av.rotation.x) av.rotation.x = 0;
     // 官方把 color/metalness/emissive/shininess 归到「显示」类：脚本里赋值就要立刻看到
     if (p && !av.userData.textured) {
       // 贴图人偶不跟着 player.color 染色：MC 皮肤本身就是配色，再乘一层
@@ -3270,6 +3335,20 @@ void main() {
         defaulteffect: (entity) => { if (entity?.player?.color?.set) entity.player.color.set(1, 1, 1, 1); },
       }]));
     }
+    if (/\/_server_宠物v2\.js$/i.test(s)) {
+      if (!this._petV2Stub) {
+        const species = ["年兽", "白猫", "黑猫", "虎皮猫", "灰猫", "橘猫", "蓝猫", "狸花猫", "奶牛猫", "暹罗猫"];
+        this._petV2Stub = {
+          PetSpecies: Object.fromEntries(species.map((name) => [name, name])),
+          PetSitType: { None: 0, StandBy: 1, BeHugged: 2, Sleep: 3 },
+          storage: { getPetsByOwner: async () => [] },
+          mgr: { getFollowingPetsByOwner: () => [], get: () => null, setPet: () => null, newPet: () => null },
+          i18n: (_entity, key) => String(key),
+        };
+        consoleDiv(this.hud && this.hud.console, "宠物v2 模块未随地图导出，已启用兼容占位；旧宠物系统不受影响", "warn");
+      }
+      return this._petV2Stub;
+    }
     return null;
   }
   _require(from, spec) {
@@ -3296,7 +3375,8 @@ void main() {
     this._moduleLoading.add(resolved);
     try {
       const f = (this._scriptTable || []).find((x) => x.name === resolved);
-      this._evalScript(resolved, f ? f.code : "", f ? f.entry : null, rec);
+      const client = this._scriptClient ? !!this._scriptClient.get(from) : false;
+      this._evalScript(resolved, f ? f.code : "", f ? f.entry : null, rec, client);
       // 旧官方包把管理员表写成 Admin / ADMIN 两种大小写，模块间按自由变量读取。
       if (!this._scriptGlobal.Admin && this._scriptGlobal.ADMIN) this._scriptGlobal.Admin = this._scriptGlobal.ADMIN;
     } finally {
@@ -3310,6 +3390,20 @@ void main() {
    * "Unexpected token"。宁可给一句能照着改的话：本实现只支持 CommonJS，
    * 而官方 Arena 服务端规范也正是 CommonJS。
    */
+  _compatScriptPatch(name, source) {
+    if (name === "公告.js") {
+      return source.replace(
+        "const itemcontent = Object.values(tabsContent)[tabsSelected];",
+        "const itemcontent = Object.values(tabsContent)[tabsSelected]; if (!itemcontent) return;"
+      );
+    }
+    return source;
+  }
+  _hoistTopLevelFunctions(code) {
+    const names = [];
+    for (const m of String(code || "").matchAll(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/gm)) names.push(m[1]);
+    return names.map((name) => `try { globalThis[${JSON.stringify(name)}] = ${name}; } catch {}`).join("\n");
+  }
   /** 官方客户端脚本使用 ES module；浏览器里没有 vm.SourceTextModule，
    *  将项目内 import/export 转成同一套 CommonJS require，保持沙箱边界不变。 */
   _transformEsm(code) {
@@ -3341,9 +3435,11 @@ void main() {
   }
 
   /** 编译并执行一个脚本；给了 mod 就按 CommonJS 模块跑（注入 module/exports/require）。 */
-  _evalScript(name, code, entry, mod) {
+  _evalScript(name, code, entry, mod, forceClient) {
     const rt = this;
-    const g = this._globals(GameRuntime.isClientScript(name, entry || code));
+    const client = forceClient != null ? !!forceClient : GameRuntime.isClientScript(name, entry || code);
+    if (this._scriptClient) this._scriptClient.set(name, client);
+    const g = this._globals(client);
     g.require = (spec) => rt._require(name, spec);
     if (mod) { g.module = mod; g.exports = mod.exports; }
     const keys = Object.keys(g);
@@ -3363,20 +3459,25 @@ void main() {
       // 用同步 Function 编译会在第一行 await 就抛 SyntaxError、整个脚本一个字都不执行。
       // 所以按 async 函数体编译；顶层 return 也因此顺带可用。
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-      const source = this._transformEsm(code);
+      const source = this._compatScriptPatch(name, this._transformEsm(code));
+      const hoisted = client ? "" : this._hoistTopLevelFunctions(source);
       const shared = rt._scriptGlobal || (rt._scriptGlobal = {});
       const scope = new Proxy(g, {
         has(target, key) { return key !== Symbol.unscopables && (Reflect.has(target, key) || Reflect.has(shared, key)); },
         get(target, key) { return Reflect.has(target, key) ? target[key] : shared[key]; },
         set(target, key, value) { if (Reflect.has(target, key)) target[key] = value; else shared[key] = value; return true; },
       });
-      const fn = new AsyncFunction(...keys, "__scope", `with (__scope) { return await (async function () {\n${source}\n}).call(__scope.globalThis); }\n//# sourceURL=${encodeURIComponent(name)}`);
+      const fn = new AsyncFunction(...keys, "__scope", `with (__scope) { return await (async function () {\n${hoisted}\n${source}\n}).call(__scope.globalThis); }\n//# sourceURL=${encodeURIComponent(name)}`);
       const p = fn(...vals, scope);
-      if (p && typeof p.then === "function") {
-        return p.then(() => consoleDiv(this.hud.console, "脚本 " + name + " 运行成功", "ok"), fail);
+      const run = Promise.resolve(p).then(
+        () => consoleDiv(this.hud.console, "脚本 " + name + " 运行成功", "ok"),
+        fail
+      );
+      if (this._scriptJobs) {
+        this._scriptJobs.add(run);
+        run.finally(() => this._scriptJobs.delete(run));
       }
-      consoleDiv(this.hud.console, "脚本 " + name + " 运行成功", "ok");
-      return Promise.resolve();
+      return run;
     } catch (err) {
       fail(err);
       return Promise.reject(err);
@@ -3385,6 +3486,15 @@ void main() {
 
   runScript(name, code, entry) {
     return this._evalScript(name, code, entry, null);
+  }
+  async _drainScriptJobs(ms = 8000) {
+    const end = Date.now() + ms;
+    while (this._scriptJobs && this._scriptJobs.size && Date.now() < end) {
+      await Promise.race([
+        Promise.allSettled([...this._scriptJobs]),
+        new Promise((resolve) => setTimeout(resolve, 50)),
+      ]);
+    }
   }
   // 客户端脚本沙箱（ui 节点树 / input / screen / Audio / 向量），DOM 承载，随运行启停挂载
   _client() {
@@ -3916,7 +4026,9 @@ void main() {
     }
     w.onPlayerJoin = (h) => {
       const tok = rt._channels.PlayerJoin.on(h);
-      if (rt.running && rt.playerEntity) { try { h({ tick: rt.currentTick, entity: rt.playerEntity }); } catch (err) { consoleDiv(rt.hud.console, "onPlayerJoin: " + err.message, "err"); } }
+      if (rt._playerJoined && rt.playerEntity && !rt._firingPlayerJoin) {
+        queueMicrotask(() => { if (rt.running && rt._playerJoined) h({ tick: rt.currentTick, entity: rt.playerEntity }); });
+      }
       return tok;
     };
     const scalars = ["currentTick", "gravity", "airFriction", "useOBB", "lightMode", "sunPhase", "sunFrequency",
@@ -4106,19 +4218,34 @@ void main() {
 
   /* ---------------- 交互 / 弹窗 / 文字 ---------------- */
   _tryInteract() {
-    const t = this._nearestInteractable();
+    const t = this._interactTarget();
     if (t) this._interactWith(t);
   }
-  _nearestInteractable() {
+  _interactCandidates() {
     const P = this.playerEntity.position;
-    let best = null, bestD = 1e9;
+    const hinted = [], fallback = [];
     for (const e2 of this.entities) {
       if (e2.destroyed || !e2.enableInteract || e2.isPlayer) continue;
       const d = e2.position.distance(P);
-      if (d <= (e2.interactRadius || 2) && d < bestD) { best = e2; bestD = d; }
+      if (d > (e2.interactRadius || 2)) continue;
+      (String(e2.interactHint || "").trim() ? hinted : fallback).push({ e2, d });
     }
-    return best;
+    return (hinted.length ? hinted : fallback).sort((a, b) => a.d - b.d).map((x) => x.e2);
   }
+  _interactTarget() {
+    const list = this._interactCandidates();
+    if (!list.length) { this._interactSelEnt = null; return null; }
+    if (!list.includes(this._interactSelEnt)) this._interactSelEnt = list[0];
+    return this._interactSelEnt;
+  }
+  _cycleInteract(dir) {
+    const list = this._interactCandidates();
+    if (!list.length) { this._interactSelEnt = null; return; }
+    const cur = list.indexOf(this._interactSelEnt);
+    const next = (cur < 0 ? 0 : cur + dir + list.length) % list.length;
+    this._interactSelEnt = list[next];
+  }
+  _nearestInteractable() { return this._interactTarget(); }
   _interactWith(ent) {
     const now = performance.now();
     if (now - (this._lastInteractAt || 0) < 220) return;
@@ -4128,17 +4255,58 @@ void main() {
     this._channels.Interact.fire(ev);
     this._playAt(ent.interactSound, ent.position);
   }
-  _dialog(params) {
+  _dialog(params = {}) {
     const el = this.hud && this.hud.dialog;
     if (!el) return Promise.resolve(null);
     const type = params.type || GameDialogType.TEXT;
-    return new Promise((resolve) => {
+    const sig = [type, params.title || "", params.content || "", JSON.stringify(params.options || []),
+      params.placeholder || "", params.confirmText || ""].join("\u0001");
+    this._dialogPending = this._dialogPending || new Map();
+    const existing = this._dialogPending.get(sig);
+    if (existing) return existing.promise;
+    const entry = { params, sig };
+    entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
+    this._dialogPending.set(sig, entry);
+    this._dialogQueue = this._dialogQueue || [];
+    this._dialogQueue.push(entry);
+    while (this._dialogQueue.length > 32) {
+      const drop = this._dialogQueue.shift();
+      this._dialogPending.delete(drop.sig);
+      drop.resolve(null);
+    }
+    this._showNextDialog();
+    return entry.promise;
+  }
+  _showNextDialog() {
+    const el = this.hud && this.hud.dialog;
+    if (!el || this._dialogActive) return;
+    while (this._dialogQueue && this._dialogQueue.length) {
+      const entry = this._dialogQueue.shift();
+      if (performance.now() - (this._dialogCloseAt || 0) < 600) {
+        this._dialogPending && this._dialogPending.delete(entry.sig);
+        entry.resolve(null);
+        continue;
+      }
+      this._dialogActive = entry;
+      const params = entry.params || {};
+      const type = params.type || GameDialogType.TEXT;
       el.classList.add("show");
       const title = params.title ? `<div class="d-title">${esc(params.title)}</div>` : "";
-      el.innerHTML = `<div class="d-box">${title}<div class="d-content">${esc(params.content || "")}</div></div>`;
+      el.innerHTML = `<button class="d-close" type="button" aria-label="关闭">×</button><div class="d-box">${title}<div class="d-content">${esc(params.content || "")}</div></div>`;
       const box = el.querySelector(".d-box");
-      const finish = (v) => { el.classList.remove("show"); el.innerHTML = ""; this._dialogResolve = null; resolve(v); };
+      const finish = (v, explicit) => {
+        if (this._dialogActive !== entry) return;
+        this._dialogActive = null;
+        if (explicit) this._dialogCloseAt = performance.now();
+        el.classList.remove("show");
+        el.innerHTML = "";
+        this._dialogResolve = null;
+        this._dialogPending && this._dialogPending.delete(entry.sig);
+        entry.resolve(v);
+        queueMicrotask(() => this._showNextDialog());
+      };
       this._dialogResolve = finish;
+      el.querySelector(".d-close").onclick = () => finish(null, true);
       if (type === GameDialogType.SELECT) {
         const opts = document.createElement("div");
         opts.className = "d-options";
@@ -4146,7 +4314,7 @@ void main() {
           const b = document.createElement("button");
           b.className = "playbtn";
           b.textContent = label;
-          b.onclick = () => finish({ index, value: String(label) });
+          b.onclick = () => finish({ index, value: String(label) }, false);
           opts.appendChild(b);
         });
         box.appendChild(opts);
@@ -4157,7 +4325,7 @@ void main() {
         const b = document.createElement("button");
         b.className = "playbtn";
         b.textContent = params.confirmText || "确认";
-        b.onclick = () => finish(inp.value || null);
+        b.onclick = () => finish(inp.value || null, false);
         box.appendChild(inp);
         box.appendChild(b);
         setTimeout(() => inp.focus(), 80);
@@ -4165,13 +4333,19 @@ void main() {
         const b = document.createElement("button");
         b.className = "playbtn";
         b.textContent = params.confirmText || "好的";
-        b.onclick = () => finish(params.content != null ? String(params.content) : null);
+        b.onclick = () => finish(params.content != null ? String(params.content) : null, false);
         box.appendChild(b);
       }
-    });
+      return;
+    }
   }
-  _closeDialog() {
-    if (this._dialogResolve) { const r = this._dialogResolve; this._dialogResolve = null; r(null); }
+  _closeDialog(user = false) {
+    if (this._dialogActive && this._dialogResolve) { this._dialogResolve(null, !!user); return; }
+    if (user) this._dialogCloseAt = performance.now();
+    for (const entry of (this._dialogQueue || []).splice(0)) {
+      this._dialogPending && this._dialogPending.delete(entry.sig);
+      entry.resolve(null);
+    }
   }
   _floatSay(ent, message, options) {
     const o = options || {};
@@ -4643,6 +4817,11 @@ void main() {
     };
     this._storeOpen = false;
     this._purchases = {};
+    this._dialogQueue = [];
+    this._dialogPending = new Map();
+    this._dialogActive = null;
+    this._dialogResolve = null;
+    this._dialogCloseAt = 0;
     if (this.hud.respawn) this.hud.respawn.onclick = () => { this.player.forceRespawn(); this.hud.dead.classList.remove("show"); };
     if (this.hud.chatBox) {
       this.hud.chatBox.onkeydown = (ev) => {
@@ -4893,9 +5072,12 @@ void main() {
     if (tk && tk._t !== this.currentTick) { tk._t = this.currentTick; tk.textContent = String(this.currentTick); }
     const p = this.player, ent = this.playerEntity;
     if (!p || !ent) return;
-    const t = this._nearestInteractable();
+    const list = this._interactCandidates();
+    const t = this._interactTarget();
     if (this.hud.interact) {
-      this.hud.interact.textContent = t ? "[E] " + (t.interactHint || t.id) : "";
+      const pick = t ? list.indexOf(t) : -1;
+      this.hud.interact.textContent = t ? "[E] " + (t.interactHint || t.id)
+        + (list.length > 1 ? ` · ${pick + 1}/${list.length} · [ ]` : "") : "";
       if (t && t.interactColor) {
         const c = t.interactColor;
         this.hud.interact.style.color = `rgb(${Math.round(clamp01(c.red) * 255)},${Math.round(clamp01(c.green) * 255)},${Math.round(clamp01(c.blue) * 255)})`;

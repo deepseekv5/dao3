@@ -469,9 +469,10 @@ export function createClientApi({ getCanvas, lockPointer, unlockPointer, render3
     const color = (v) => new Vec3(...(Array.isArray(v) ? v : [0, 0, 0]));
     for (const [id, raw] of Object.entries(tree)) {
       if (!raw || raw.type === 0) continue;
-      const wrap = raw.value && raw.value.data || {};
-      const d = wrap.data || {};
-      const kind = wrap.type || d.type || "";
+      const val = raw.value || {};
+      const inner = val.data || {};
+      const kind = val.type === "screen" ? "screen" : (inner.type || val.type || "");
+      const d = val.type === "screen" ? inner : (inner.data || inner || {});
       let node;
       if (raw.type === 1 || kind === "screen") node = api.UiScreen.create();
       else if (kind === "text") node = api.UiText.create();
@@ -480,6 +481,7 @@ export function createClientApi({ getCanvas, lockPointer, unlockPointer, render3
       else if (kind === "scrollBox") node = api.UiScrollBox.create();
       else node = api.UiBox.create();
       node.name = raw.name || d.name || String(id);
+      if (kind === "screen" && d.enable != null) node.visible = !!d.enable;
       if (node.anchor) node.anchor.copy({ x: d.anchor?.[0] || 0, y: d.anchor?.[1] || 0 });
       if (node.position) {
         node.position.offset.copy({ x: d.position?.offset?.[0] || 0, y: d.position?.offset?.[1] || 0 });

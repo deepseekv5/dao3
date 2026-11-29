@@ -190,7 +190,8 @@ const phys = await page.evaluate(async (s) => {
   }
   const home = () => {
     e.position.set(X + 2.5, Y, Z + 10.5); e.velocity.set(0, 0, 0);
-    g._vy = 0; g._grounded = true; g._jumpPhase = false; g._tYaw = g._yaw = -Math.PI / 2; // 前方 = +X
+    g._vy = 0; g._grounded = true; g._jumpPhase = false; g._jumpBaseY = null; g._flipT = 0;
+    g._tYaw = g._yaw = -Math.PI / 2; // 前方 = +X
   };
   Object.assign(P, { walkSpeed: 0.22, runSpeed: 0.4, jumpPower: 0.96, canFly: false, flying: false, spectator: false, enableJump: true, scale: 1 });
   const out = { fits: X + N - 1 < w.shape[0] && Y + 13 < w.shape[1] && Z + N - 1 < w.shape[2] };
@@ -204,11 +205,18 @@ const phys = await page.evaluate(async (s) => {
   out.walk = { per: Math.hypot(e.position.x - p0.x, e.position.z - p0.z) / Math.max(1, n0), n: n0, want: P.walkSpeed, dy: +(e.position.y - Y).toFixed(3) };
   home();
 
-  // 2) 跳跃：jumpPower 0.96 + gravity -0.1（上升段还乘 jumpAccelerationFactor）→ 数格高
+  // 2) 跳跃：jumpPower 0.96 + gravity -0.1 → 单跳约 1.5 格，二段约 2.4 格
   let apex = e.position.y;
   g._jumpBuf = 0.2;
   for (let i = 0; i < 40; i++) { g._last -= 320; g._frame(); apex = Math.max(apex, e.position.y); await sleep(6); }
   out.jump = { apex: +(apex - Y).toFixed(2), back: +(e.position.y - Y).toFixed(2) };
+  home();
+  let dblApex = e.position.y;
+  g._jumpBuf = 0.2;
+  for (let i = 0; i < 8; i++) { g._last -= 320; g._frame(); await sleep(6); }
+  g._jumpBuf = 0.2; g._doubleJumpButton = true;
+  for (let i = 0; i < 32; i++) { g._last -= 320; g._frame(); dblApex = Math.max(dblApex, e.position.y); await sleep(6); }
+  out.doubleJump = { apex: +(dblApex - Y).toFixed(2) };
   home();
 
   // 3) 玻璃必须挡人：官方 block-spec 里 transparent 只是渲染标记（456 格玻璃曾画得出来却穿得过去）
@@ -260,8 +268,8 @@ const phys = await page.evaluate(async (s) => {
 ok("物理夹具落在世界范围内", phys.fits === true && phys.onPlatform === true, JSON.stringify(phys));
 ok(`行走为官方每-tick 位移（${phys.walk.n} tick，${phys.walk.per.toFixed(3)} 格/tick，官方 ${phys.walk.want}）`,
   phys.walk.per > phys.walk.want * 0.75 && phys.walk.per < phys.walk.want * 1.3 && Math.abs(phys.walk.dy) < 0.1, JSON.stringify(phys.walk));
-ok(`跳跃高度为官方量级（${phys.jump.apex} 格，jumpPower 0.96 / gravity -0.1 → 期望 3–12）`,
-  phys.jump.apex > 3 && phys.jump.apex < 12 && Math.abs(phys.jump.back) < 0.3, JSON.stringify(phys.jump));
+ok(`单击空格能跳过 1 格（${phys.jump.apex} 格）`, phys.jump.apex > 1.1 && phys.jump.apex < 2 && Math.abs(phys.jump.back) < 0.3, JSON.stringify(phys.jump));
+ok(`二段空格翻跳可越过 2 格（${phys.doubleJump.apex} 格）`, phys.doubleJump.apex > 2.1 && phys.doubleJump.apex < 3.2, JSON.stringify(phys.doubleJump));
 ok(`玻璃参与碰撞（官方 transparent 只是渲染标记，不再画得出来穿得过去）`,
   phys.glassBlocks === true && phys.glassWalk.x <= phys.glassWalk.face + 0.05 && Math.abs(phys.glassWalk.rose) < 0.1, JSON.stringify(phys.glassWalk));
 ok(`单帧 5 格位移撞墙不隧穿（停在 ${phys.tunnel.x}，墙面 ${phys.tunnel.limit}）`,

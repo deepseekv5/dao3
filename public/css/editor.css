@@ -549,11 +549,14 @@ html:not(.touch-capable) body.playing.float-ui #gameVitals{bottom:204px}
 #gameChat{position:absolute;left:16px;bottom:18px;display:flex;flex-direction:column;gap:3px;pointer-events:none;max-width:46vw}
 #gameChat div{background:rgba(13, 12, 11, .62);color:var(--fg);font-size:12.5px;padding:4px 10px;border-radius:8px;width:fit-content;max-width:100%}
 #gameDialog{position:absolute;left:50%;top:38%;transform:translateX(-50%);background:rgba(20,19,17,.94);border:1px solid var(--line2);border-radius:14px;
-  padding:18px 20px;min-width:280px;max-width:70vw;display:none;box-shadow:0 20px 60px rgba(0,0,0,.6);pointer-events:auto;backdrop-filter:blur(10px)}
-#gameDialog.show{display:block}
-#gameDialog .d-title{color:#fff;font-size:14.5px;line-height:1.6;margin-bottom:14px;white-space:pre-wrap}
-#gameDialog .d-content{color:var(--font-black-minor);font-size:12.5px;line-height:1.6;margin-bottom:14px}
-#gameDialog .d-options{display:flex;flex-direction:column;gap:8px}
+  padding:18px 20px;min-width:280px;max-width:min(760px,calc(100vw - 40px));max-height:min(82vh,760px);display:none;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6);pointer-events:auto;backdrop-filter:blur(10px)}
+#gameDialog.show{display:flex;flex-direction:column;min-height:0}
+#gameDialog .d-box{display:flex;flex-direction:column;min-height:0;max-height:calc(min(82vh,760px) - 36px);position:relative}
+#gameDialog .d-title{color:#fff;font-size:14.5px;line-height:1.6;margin-bottom:14px;padding-right:30px;white-space:pre-wrap}
+#gameDialog .d-content{color:var(--font-black-minor);font-size:12.5px;line-height:1.6;margin-bottom:14px;white-space:pre-wrap;overflow:auto;max-height:58vh;padding-right:8px}
+#gameDialog .d-options{display:flex;flex-direction:column;gap:8px;flex-shrink:0;max-height:42vh;overflow:auto}
+#gameDialog .d-close{position:absolute;right:10px;top:10px;z-index:2;width:28px;height:28px;border:0;border-radius:8px;background:rgba(255,255,255,.08);color:#fff;font-size:18px;line-height:1;cursor:pointer}
+#gameDialog .d-close:hover{background:var(--primary);color:var(--on-accent)}
 #gameDialog .d-input{width:100%;padding:9px 12px;border-radius:9px;background:rgba(0,0,0,.4);border:1px solid var(--grey2);color:#fff;font-size:13px;font-family:inherit}
 #gameDialog .d-input:focus{outline:none;border-color:var(--primary)}
 #gameDialog .playbtn{background:var(--grey2);color:#fff;border:1px solid transparent;border-radius:9px;padding:10px 14px;font-size:13px;font-family:inherit;cursor:pointer;text-align:left}

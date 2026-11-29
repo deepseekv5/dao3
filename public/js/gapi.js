@@ -652,7 +652,13 @@ export class GameAnimation {
     this.playbackRate = 1;
     this._ch = attachChannels(this, ["Ready", "Finish", "Cancel"]);
     this._ch.Ready.fire({ tick: rt.currentTick, target });
-    this._total = keyframes.reduce((s, k) => s + (k.duration || 0), 0) || 1;
+    this._weights = keyframes.map((k) => {
+      const d = Number(k.duration);
+      return Number.isFinite(d) && d > 0 ? d : 1;
+    });
+    this._weightTotal = this._weights.reduce((s, v) => s + v, 0) || 1;
+    const cycle = Number(this.playback.duration);
+    this._total = Number.isFinite(cycle) && cycle > 0 ? cycle : this._weightTotal;
     this._elapsed = 0;
     this._iter = 0;
     this.then = (res, rej) => this._ch.Finish.next().then(res, rej);
@@ -667,7 +673,7 @@ export class GameAnimation {
   }
   _update() {
     if (this.playState !== GameAnimationPlaybackState.RUNNING) return;
-    this._elapsed += 1; // 每 tick 推进 1
+    this._elapsed += Number.isFinite(this.playbackRate) ? this.playbackRate : 1;
     const seg = this._locate(this._elapsed);
     if (!seg) { this._finish(); return; }
     this._apply(seg.k0, seg.k1, seg.f);
@@ -680,14 +686,15 @@ export class GameAnimation {
     if (it >= iters) return null;
     let local = tick - it * per;
     if (this.playback.direction === GameAnimationDirection.REVERSE) local = per - 1 - local;
+    const scaled = (local / per) * this._weightTotal;
     let acc = 0;
     for (let i = 0; i < this._kf.length - 1; i++) {
-      const d = this._kf[i].duration || 0;
-      if (local <= acc + d) {
-        const f = d ? (local - acc) / d : 1;
-        return { k0: this._kf[i], k1: this._kf[i + 1], f };
+      const w = this._weights[i];
+      if (scaled <= acc + w) {
+        const f = w ? (scaled - acc) / w : 1;
+        return { k0: this._kf[i], k1: this._kf[i + 1], f: Math.max(0, Math.min(1, f)) };
       }
-      acc += d;
+      acc += w;
     }
     return { k0: this._kf[this._kf.length - 1], k1: this._kf[this._kf.length - 1], f: 1 };
   }
@@ -697,8 +704,7 @@ export class GameAnimation {
     for (const key of Object.keys(k1)) {
       if (key === "duration" || key === "easeIn" || key === "easeOut") continue;
       const a = k0[key], b = k1[key];
-      if (a === undefined) { t[key] = b; continue; }
-      t[key] = lerpValue(a, b, ease);
+      assignAnimValue(t, key, a === undefined ? b : lerpValue(a, b, ease));
     }
   }
   _finish() {
@@ -707,12 +713,36 @@ export class GameAnimation {
     this._rt.animations = this._rt.animations.filter((a) => a !== this);
   }
 }
+function numericVector(v) {
+  if (Array.isArray(v)) return v;
+  if (v instanceof GameVector3) return [v.x, v.y, v.z];
+  if (v instanceof GameRGBAColor) return [v.red, v.green, v.blue, v.alpha];
+  if (v instanceof GameRGBColor) return [v.red, v.green, v.blue];
+  return null;
+}
 function lerpValue(a, b, f) {
+  const av = numericVector(a), bv = numericVector(b);
+  if (av && bv) return bv.map((v, i) => {
+    const n = Number(v), p = Number(av[i]);
+    return Number.isFinite(p) && Number.isFinite(n) ? p + (n - p) * f : (Number.isFinite(n) ? n : p);
+  });
   if (typeof b === "number") return a + (b - a) * f;
   if (a instanceof GameVector3 && b && "x" in b) return a.lerp(toVec3(b), f);
   if (a instanceof GameRGBColor && b && "red" in b) return a.lerp(b, f);
   if (a instanceof GameQuaternion && b && "w" in b) return a.slerp(b, f);
   return f < 0.5 ? a : b;
+}
+function assignAnimValue(target, key, value) {
+  if (!Array.isArray(value)) { target[key] = value; return; }
+  const cur = target[key];
+  if ((key === "position" || key === "velocity" || key === "anchorOffset") && cur && typeof cur.set === "function") {
+    cur.set(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0);
+    return;
+  }
+  if (cur instanceof GameVector3) { target[key] = new GameVector3(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0); return; }
+  if (cur instanceof GameRGBAColor) { target[key] = new GameRGBAColor(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0, value[3] ?? cur.alpha); return; }
+  if (cur instanceof GameRGBColor) { target[key] = new GameRGBColor(value[0] ?? 0, value[1] ?? 0, value[2] ?? 0); return; }
+  target[key] = value;
 }
 
 /* ------------------------------ 动作控制器 ------------------------------ */
