@@ -965,8 +965,9 @@ export class GameRuntime {
       const asset = base && this.assets.meshes ? this.assets.meshes[base] : null;
       if (asset && asset.object) holder.add(asset.object.clone(true));
       else holder.add(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), new THREE.MeshLambertMaterial({ color: 0xffffff })));
+      // 官方可穿戴缩放以 1/16 格为单位，和实体 meshScale 的 1/64 不是同一口径。
       const sc = toVec3(s.scale, new GameVector3(1, 1, 1));
-      holder.scale.set(sc.x || 1, sc.y || 1, sc.z || 1);
+      holder.scale.set(sc.x / 16, sc.y / 16, sc.z / 16);
       const off = toVec3(s.offset);
       holder.position.set(off.x, off.y, off.z);
       const o = s.orientation;
@@ -999,7 +1000,7 @@ export class GameRuntime {
       w._scale = toVec3(s.scale, new GameVector3(1, 1, 1));
       Object.defineProperty(w, "scale", {
         get: () => w._scale,
-        set: (v) => { w._scale = toVec3(v, w._scale); holder.scale.set(w._scale.x || 1, w._scale.y || 1, w._scale.z || 1); },
+        set: (v) => { w._scale = toVec3(v, w._scale); holder.scale.set(w._scale.x / 16, w._scale.y / 16, w._scale.z / 16); },
         configurable: true, enumerable: true,
       });
       w.remove = () => p.removeWearable(w);
@@ -1971,7 +1972,7 @@ export class GameRuntime {
     this._prevP = { x: ent.position.x, y: ent.position.y, z: ent.position.z };
     const wish = this._wishVector(p, this._yaw);
     const swimming = this._inFluid(ent, p.scale);
-    const flying = !!p.flying && p.canFly && !swimming;
+    const flying = p.spectator || (!!p.flying && p.canFly && !swimming);
     const sprint = this._keys.shift && !this._keys.ctrl && p.runButton !== false;
     const crouch = this._keys.ctrl && p.enableCrouch && !flying && !swimming;
     const speed = flying ? p.flySpeed : swimming ? p.swimSpeed : crouch ? p.crouchSpeed : sprint ? p.runSpeed : p.walkSpeed;
@@ -4012,7 +4013,7 @@ void main() {
           gravity: c.gravity, fixed: c.fixed, mesh: c.mesh, enableInteract: c.enableInteract,
           interactHint: c.interactHint, interactRadius: c.interactRadius, hp: c.hp, maxHp: c.maxHp,
         });
-        for (const k of ["meshColor", "meshMetalness", "meshEmissive", "meshShininess", "meshScale", "meshOrientation",
+        for (const k of ["meshInvisible", "meshColor", "meshMetalness", "meshEmissive", "meshShininess", "meshScale", "meshOrientation",
           "meshOffset", "anchorOffset", "showEntityName", "customName", "nameColor", "nameRadius", "showHealthBar",
           "showDamage", "enableDamage", "interactColor"]) if (c[k] !== undefined) ent[k] = c[k];
         Object.assign(ent, GameRuntime.particleConfigOf(c));

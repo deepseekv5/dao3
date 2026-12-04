@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as THREE from "../public/vendor/three/three.module.js";
 import { GameRuntime } from "../public/js/game.js";
-import { GameQuaternion, GameVector3, makeChannel, normalizeModelPivot } from "../public/js/gapi.js";
+import { GamePlayerMoveState, GameQuaternion, GameVector3, makeChannel, normalizeModelPivot } from "../public/js/gapi.js";
 import { importProjectZip } from "../public/js/io.js";
 
 globalThis.window = { devicePixelRatio: 1 };
+globalThis.location = { href: "http://127.0.0.1/edit/model-pivot-test" };
 
 const raw = new THREE.Group();
 const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 4, 6));
@@ -35,6 +36,41 @@ rt._initParticles = () => {};
 const ent = rt._makeEntity({});
 assert.equal(ent.meshScale.x, 1 / 64, "runtime entities must use the official default mesh scale");
 
+const playerRuntime = Object.create(GameRuntime.prototype);
+playerRuntime.e = { state: { meta: { player: {} } }, renderer: { scene: new THREE.Scene() }, world: { shape: [64, 64, 64] } };
+playerRuntime.entities = [];
+playerRuntime.assets = { meshes: {} };
+playerRuntime._makeEntity = (cfg) => ({
+  position: new GameVector3(...(cfg.position || [0, 0, 0])), velocity: new GameVector3(), _obj: new THREE.Group(),
+});
+playerRuntime._mountAvatar = () => {};
+playerRuntime._createPlayer([1, 2, 3]);
+const bodyAnchor = new THREE.Group();
+playerRuntime.playerEntity._avatar = { userData: { parts: { body: bodyAnchor } } };
+const wearable = playerRuntime.player.addWearable({
+  bodyPart: "hips", mesh: "自行车", scale: new GameVector3(0.54, 0.5, 0.7),
+});
+assert.deepEqual(wearable._obj.scale.toArray(), [0.54 / 16, 0.5 / 16, 0.7 / 16],
+  "wearable scale must use the official 1/16 unit");
+
+const seated = playerRuntime.playerEntity;
+seated.position.set(0, 10, 0);
+Object.assign(playerRuntime, {
+  _keys: {}, _joy: { x: 0, y: 0 }, _yaw: 0, _coyote: 0, _jumpBuf: 0,
+  _doubleJumpButton: false, _grounded: true, _vy: 0,
+  _inFluid: () => false, _headInFluid: () => false,
+  _moveEntity: (target, dx, dy, dz) => {
+    target.position.x += dx; target.position.y += dy; target.position.z += dz;
+    return { grounded: false, blockedX: false, blockedY: false, blockedZ: false, footFx: null };
+  },
+});
+playerRuntime.player.spectator = true;
+playerRuntime.player.flying = false;
+playerRuntime.player.flyAcceleration = 0;
+playerRuntime._stepPlayer(playerRuntime.player, seated);
+assert.equal(seated.position.y, 10, "spectator mode must disable gravity");
+assert.equal(playerRuntime.player.moveState, GamePlayerMoveState.FLYING, "spectator mode must enter flying state");
+
 const holder = new THREE.Group();
 const offsetNode = new THREE.Group();
 holder.add(offsetNode);
@@ -60,4 +96,4 @@ if (fs.existsSync(packagePath)) {
     "official companion model metadata must be persisted with the mesh");
 }
 
-console.log("model pivot: 8 assertions passed");
+console.log("model pivot: 11 assertions passed");
