@@ -3,7 +3,7 @@
 import * as THREE from "../vendor/three/three.module.js";
 import { VoxelWorld, encodeVox, decodeVox, readVox } from "./world.js";
 import { decodeVb } from "./vb.js";
-import { sanitizeModelGeometry } from "./gapi.js";
+import { normalizeModelPivot, sanitizeModelGeometry } from "./gapi.js";
 import { readZipEntries, writeZip } from "./zip.js";
 
 export async function apiLoadWorld(id) {
@@ -1041,6 +1041,10 @@ export async function importProjectZip(file) {
     meshAssetEntries.push({ name, ext: ".json", entry: modelJson.get(name) });
     meshAssetEntries.push({ name, ext: ".bin", entry: modelBin.get(name) });
   }
+  const modelMetaFiles = [];
+  for (const [name, entry] of modelJson) {
+    try { modelMetaFiles.push({ name, ext: ".json", bytes: await extract(entry) }); } catch { }
+  }
   const pictureFiles = [], audioFiles = [], lutFiles = [], partFiles = [];
   for (const e of audioEntries) {
     try {
@@ -1174,7 +1178,7 @@ export async function importProjectZip(file) {
   }
 
   // 6) 模型 models/*.gltf|glb —— 解析为可播放 mesh 资产（赛车模板的汽车模型即在其中）
-  const meshes = {}, meshFiles = [];
+  const meshes = {}, meshFiles = [...modelMetaFiles];
   await Promise.all(modelToRead.map(async (e) => {
     if (!/(^|\/)(models?|meshes?|mesh)\/.*\.(glb|gltf)$/i.test(e.name)) return;
     try {
@@ -1185,7 +1189,7 @@ export async function importProjectZip(file) {
       await new Promise((res, rej) => new GLTFLoader().parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), "", (g) => {
         const base = e.name.split("/").pop().replace(/\.(glb|gltf)$/i, "");
         sanitizeModelGeometry(g.scene);
-        meshes[base] = { object: g.scene, scale: 1 };
+        meshes[base] = { object: normalizeModelPivot(g.scene), scale: 1 };
         res();
       }, rej));
     } catch {}
@@ -1369,6 +1373,7 @@ export async function importBoxProject(input) {
       const name = key.slice(5);
       meshNames.push(name);
       meshFiles.push({ name, ext: ".gltf", bytes: buf });
+      meshFiles.push({ name, ext: ".json", bytes: new TextEncoder().encode(JSON.stringify(meta)) });
     } else if (meta?.type === 2 && key.startsWith("mesh/") && meta.hash) {
       const ptr = jb(meta.hash);
       const data = ptr?.dataHash ? blobs.get(ptr.dataHash) : null;

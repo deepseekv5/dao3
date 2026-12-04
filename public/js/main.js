@@ -12,7 +12,7 @@ import { buildUI } from "./ui.js";
 import { initFeatures, moveSelectedModel, importProject, migratePlayerMeta, placeHeldModel, moveHeldModelTo, rotateHeldModel, dropHeldModel, ensureHeldFromSelection, refreshModelList, refreshScriptFiles, createWorld } from "./features.js";
 import * as bootUi from "./boot-ui.js";
 import * as auth from "./auth.js";
-import { sanitizeModelGeometry } from "./gapi.js";
+import { normalizeModelPivot, sanitizeModelGeometry } from "./gapi.js";
 
 const worldId = (location.pathname.match(/\/edit\/([a-zA-Z0-9_-]+)/) || [])[1] || "216d665d3ca92bd1b9a2";
 
@@ -457,16 +457,21 @@ async function loadMeshAsset(base, root) {
   const set = (object) => { state.assets.meshes[base] = { object, scale: 1 }; return state.assets.meshes[base]; };
   await new Promise((resolve) => setTimeout(resolve, 0));
   const { GLTFLoader } = await import("../vendor/three/GLTFLoader.js");
+  let meta = null;
+  const loadMeta = async () => {
+    if (meta) return meta;
+    try { const r = await fetch(root + encodeURIComponent(base) + ".json"); meta = r.ok ? await r.json() : {}; }
+    catch { meta = {}; }
+    return meta;
+  };
   for (const ext of [".gltf", ".glb"]) {
     try {
       const r = await fetch(root + encodeURIComponent(base) + ext);
       if (!r.ok) continue;
       const buf = await r.arrayBuffer();
       const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, "", res, rej));
-      // 官方导出已经把锚点和节点偏移烘进场景：包围盒不是原点时再居中一次，
-      // 会把每个模型整体推偏半个尺寸。VOXA 的 pivot 也已经写在节点变换里。
       sanitizeModelGeometry(gltf.scene);
-      return set(gltf.scene);
+      return set(normalizeModelPivot(gltf.scene));
     } catch { }
   }
   try {
@@ -475,7 +480,8 @@ async function loadMeshAsset(base, root) {
       const { buildBoxModel } = await import("./box-model.js");
       const object = buildBoxModel(new Uint8Array(await r.arrayBuffer()));
       sanitizeModelGeometry(object);
-      return set(object);
+      const info = await loadMeta();
+      return set(normalizeModelPivot(object, { bounds: info.bounds, renderBoxOffset: info.renderBoxOffset }));
     }
   } catch { }
   const { voxListToModel } = await import("./features.js");

@@ -664,6 +664,11 @@ export class GameRuntime {
         mass: d.mass, friction: d.friction, restitution: d.restitution,
       });
       ent.gravity = !!d.gravity; ent.fixed = !!d.fixed;
+      const seedOrientation = Array.isArray(d.orientation) ? d.orientation : [0, 0, 0, 1];
+      ent._seedScale = new GameVector3(sv[0], sv[1], sv[2]);
+      ent._seedOrientation = new GameQuaternion(seedOrientation[3] ?? 1, seedOrientation[0] || 0, seedOrientation[1] || 0, seedOrientation[2] || 0);
+      // 编辑器场景模型的根节点已经带着实体 scale/orientation；运行时网格层不能再乘一遍。
+      if (obj) { ent.meshScale.set(1, 1, 1); ent.meshOrientation.set(1, 0, 0, 0); }
       // 开了碰撞就用真实网格包围盒当物理盒（资产枢轴已归一，量出来的就是看到的），
       // 否则树里的 bounds 与网格尺寸不一致，视觉上会「穿过方块」
       if (Array.isArray(d.anchorOffset)) {
@@ -743,6 +748,8 @@ export class GameRuntime {
       contactForce: new GameVector3(),
       meshInvisible: false, meshColor: new GameRGBAColor(1, 1, 1, 1), meshMetalness: 0,
       meshEmissive: 0, meshShininess: 0, anchorOffset: new GameVector3(),
+      meshScale: new GameVector3(1 / 64, 1 / 64, 1 / 64),
+      meshOrientation: new GameQuaternion(), meshOffset: new GameVector3(),
       enableDamage: false, showHealthBar: true, showDamage: true, hp: cfg.hp ?? 100, maxHp: cfg.maxHp ?? 100,
       enableInteract: !!cfg.enableInteract, interactColor: new GameRGBColor(0, 1, 0),
       interactHint: cfg.interactHint || "", interactRadius: cfg.interactRadius ?? 16,
@@ -843,6 +850,9 @@ export class GameRuntime {
     // mesh* 外观属性必须有 setter：官方语义是「赋值即时反映到画面」，
     // 光靠换 mesh / 改 scale 时才顺带刷一次材质，脚本里 entity.meshColor = ... 就不会生效。
     ent._meshColorV = ent.meshColor;
+    ent._meshScaleV = ent.meshScale;
+    ent._meshOriQ = ent.meshOrientation;
+    ent._meshOffV = ent.meshOffset;
     for (const k of ["meshMetalness", "meshEmissive", "meshShininess"]) ent["_mm_" + k] = ent[k];
     for (const k of ["mesh", "meshInvisible", "meshScale", "meshOrientation", "meshOffset",
       "meshColor", "meshMetalness", "meshEmissive", "meshShininess"]) {
@@ -3248,8 +3258,13 @@ void main() {
   _setMesh(ent, name) {
     ent._meshName = name || "";
     if (!ent._obj) return;
-    if (!ent._meshHolder) { ent._meshHolder = new THREE.Group(); ent._obj.add(ent._meshHolder); }
-    while (ent._meshHolder.children.length) ent._meshHolder.remove(ent._meshHolder.children[0]);
+    if (!ent._meshHolder) {
+      ent._meshHolder = new THREE.Group();
+      ent._meshOffsetNode = new THREE.Group();
+      ent._meshHolder.add(ent._meshOffsetNode);
+      ent._obj.add(ent._meshHolder);
+    }
+    while (ent._meshOffsetNode.children.length) ent._meshOffsetNode.remove(ent._meshOffsetNode.children[0]);
     ent._mixer = null;
     ent._clips = null;
     if (!name) { this._syncEntityVisibility(ent); return; }
@@ -3261,7 +3276,7 @@ void main() {
         if (!m.material) return;
         m.material = Array.isArray(m.material) ? m.material.map((mt) => mt.clone()) : m.material.clone();
       });
-      ent._meshHolder.add(clone);
+      ent._meshOffsetNode.add(clone);
       this._hideExternalSource(ent);
       if (clone.animations && clone.animations.length) {
         ent._clips = clone.animations;
@@ -3294,10 +3309,12 @@ void main() {
   _applyMeshTransform(ent) {
     const holder = ent._meshHolder;
     if (!holder || !holder.children.length) return;
-    const s = toVec3(ent.meshScale, new GameVector3(1, 1, 1));
+    const s = toVec3(ent.meshScale, new GameVector3(1 / 64, 1 / 64, 1 / 64));
     holder.scale.set(s.x, s.y, s.z);
     const o = toVec3(ent.meshOffset);
-    holder.position.set(o.x, o.y, o.z);
+    // 官方先把 meshOffset 加在归一后的模型坐标里，再做缩放和旋转。
+    holder.position.set(0, 0, 0);
+    ent._meshOffsetNode.position.set(o.x, o.y, o.z);
     const q = ent.meshOrientation;
     if (q && q.w != null) holder.quaternion.set(q.x || 0, q.y || 0, q.z || 0, q.w);
     holder._steerBase = holder.quaternion.clone();
@@ -3982,7 +3999,8 @@ void main() {
           enableInteract: src.enableInteract, interactHint: src.interactHint, interactRadius: src.interactRadius,
           hp: src.hp, maxHp: src.maxHp,
           meshColor: src.meshColor, meshMetalness: src.meshMetalness, meshEmissive: src.meshEmissive,
-          meshShininess: src.meshShininess, meshScale: src.meshScale, meshOrientation: src.meshOrientation,
+          meshShininess: src.meshShininess, meshScale: src._external ? src._seedScale : src.meshScale,
+          meshOrientation: src._external ? src._seedOrientation : src.meshOrientation,
           meshOffset: src.meshOffset, anchorOffset: src.anchorOffset, showEntityName: src.showEntityName,
           customName: src.customName, nameColor: src.nameColor, nameRadius: src.nameRadius,
           showHealthBar: src.showHealthBar, showDamage: src.showDamage, enableDamage: src.enableDamage,
@@ -5257,7 +5275,7 @@ function propFor(key, ent, rt) {
   }
   if (key === "meshScale") {
     return {
-      get: () => ent._meshScaleV || (ent._meshScaleV = new GameVector3(1, 1, 1)),
+      get: () => ent._meshScaleV || (ent._meshScaleV = new GameVector3(1 / 64, 1 / 64, 1 / 64)),
       set: (v) => { ent._meshScaleV = toVec3(v); rt._applyMeshTransform(ent); },
       configurable: true, enumerable: true,
     };

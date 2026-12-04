@@ -217,9 +217,9 @@ export class GameQuaternion {
   }
   static rotationBetween(a, b) {
     const x = toVec3(a), y = toVec3(b);
-    const q = new THREE.Quaternion().setFromUnitVectors(
+    const rot = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(x.x, x.y, x.z).normalize(), new THREE.Vector3(y.x, y.y, y.z).normalize());
-    return new GameQuaternion(q.x, q.y, q.z, q.w);
+    return q(rot.w, rot.x, rot.y, rot.z);
   }
 }
 
@@ -446,6 +446,32 @@ export function eventMatches(filter, ev) {
   return true;
 }
 
+// 官方渲染器先按原始外观框中心归一，再叠加 renderBoxOffset；实体缩放与朝向在其后应用。
+export function normalizeModelPivot(root, { bounds = null, renderBoxOffset = null } = {}) {
+  if (!root || root.userData?.officialPivot) return root;
+  let cx, cy, cz;
+  if (Array.isArray(bounds) && bounds.length >= 3 && bounds.slice(0, 3).every(Number.isFinite)) {
+    [cx, cy, cz] = bounds.slice(0, 3).map((v) => v / 2);
+  } else {
+    root.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(root);
+    if (box.isEmpty()) return root;
+    const center = box.getCenter(new THREE.Vector3());
+    if (![center.x, center.y, center.z].every(Number.isFinite)) return root;
+    cx = center.x; cy = center.y; cz = center.z;
+  }
+  const off = Array.isArray(renderBoxOffset) && renderBoxOffset.length >= 3
+    ? renderBoxOffset.slice(0, 3).map((v) => Number.isFinite(+v) ? +v : 0) : [0, 0, 0];
+  const pivot = new THREE.Group();
+  pivot.name = "official-model-pivot";
+  pivot.position.set(-cx + off[0], -cy + off[1], -cz + off[2]);
+  pivot.add(root);
+  const model = new THREE.Group();
+  model.name = "official-model";
+  model.add(pivot);
+  model.userData.officialPivot = { center: [cx, cy, cz], offset: off };
+  return model;
+}
 export function sanitizeModelGeometry(root) {
   let fixed = 0;
   const fix = (attr) => {
