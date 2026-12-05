@@ -134,7 +134,6 @@ async function enterPlay() {
     lutNames: state.assets.lutNames || [], partNames: state.assets.partNames || [],
   };
   game.spawnPoint = state.meta.spawnPoint || game.spawnPoint;
-  renderer.clearModelBatches(true);
   if (state.terrain.weatherLevels) {
     state.meta.worldSettings = Object.assign({}, state.meta.worldSettings, {
       rainDensity: state.terrain.weatherLevels.rain || 0,

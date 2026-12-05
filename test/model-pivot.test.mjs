@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as THREE from "../public/vendor/three/three.module.js";
 import { GameRuntime } from "../public/js/game.js";
-import { GamePlayerMoveState, GameQuaternion, GameVector3, makeChannel, normalizeModelPivot } from "../public/js/gapi.js";
+import { GamePlayerMoveState, GameQuaternion, GameRGBAColor, GameVector3, makeChannel, normalizeModelPivot } from "../public/js/gapi.js";
 import { importProjectZip } from "../public/js/io.js";
 
 globalThis.window = { devicePixelRatio: 1 };
@@ -35,6 +35,24 @@ rt._topAt = () => [0, 0, 0];
 rt._initParticles = () => {};
 const ent = rt._makeEntity({});
 assert.equal(ent.meshScale.x, 1 / 64, "runtime entities must use the official default mesh scale");
+
+const directRoot = normalizeModelPivot(raw.clone(true));
+const direct = rt._makeEntity({ obj: directRoot });
+const childCount = directRoot.children.length;
+direct.mesh = "已加载模型";
+assert.equal(direct._meshDirect, true, "editor models already loaded must be reused without cloning");
+assert.equal(directRoot.children.length, childCount, "direct mode must not add a second model tree");
+direct.meshColor = new GameRGBAColor(0.5, 1, 1, 1);
+assert.equal(direct._meshDirect, false, "appearance changes must switch to an isolated runtime clone");
+assert.equal(direct._meshOffsetNode.children.length, 1);
+const stopRoot = normalizeModelPivot(raw.clone(true));
+const stopping = rt._makeEntity({ obj: stopRoot });
+stopping._editorModel = { hidden: false };
+stopping._editorHidden0 = false;
+stopRoot.visible = false;
+stopping._dispose();
+assert.equal(stopRoot.visible, true, "stopping play must restore an unbatched editor model");
+assert.equal(stopping._editorModel.hidden, false, "stopping play must restore editor model visibility");
 
 const playerRuntime = Object.create(GameRuntime.prototype);
 playerRuntime.e = { state: { meta: { player: {} } }, renderer: { scene: new THREE.Scene() }, world: { shape: [64, 64, 64] } };
@@ -96,4 +114,4 @@ if (fs.existsSync(packagePath)) {
     "official companion model metadata must be persisted with the mesh");
 }
 
-console.log("model pivot: 11 assertions passed");
+console.log("model pivot: 15 assertions passed");

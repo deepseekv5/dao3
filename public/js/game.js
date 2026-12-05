@@ -660,9 +660,11 @@ export class GameRuntime {
       const ent = this._makeEntity({
         id: d.name || d.id, tags: d.tags, position: d.position || d.pos,
         bounds: [Math.max(0.05, (b[0] * sv[0]) / 2), Math.max(0.05, (b[1] * sv[1]) / 2), Math.max(0.05, (b[2] * sv[2]) / 2)],
-        collides: !!d.collision, obj, mesh: d.meshName || d.mesh || "",
+        collides: !!d.collision, obj,
         mass: d.mass, friction: d.friction, restitution: d.restitution,
       });
+      ent._editorModel = obj && d.object === obj ? d : null;
+      ent._editorHidden0 = !!(d.hidden || d.meshInvisible);
       ent.gravity = !!d.gravity; ent.fixed = !!d.fixed;
       const seedOrientation = Array.isArray(d.orientation) ? d.orientation : [0, 0, 0, 1];
       ent._seedScale = new GameVector3(sv[0], sv[1], sv[2]);
@@ -712,7 +714,7 @@ export class GameRuntime {
         if (ps.color.length) ent.particleColor = ps.color;
         if (ps.size.length) ent.particleSize = ps.size;
       }
-      ent._meshName = d.meshName || d.mesh || "";
+      ent.mesh = d.meshName || d.mesh || "";
       ent._defaultMotionId = d.defaultMotionId || "";
       return ent;
     };
@@ -794,6 +796,21 @@ export class GameRuntime {
       rt.tags && rt.tags.remove(ent);
       if (!ent._obj) return;
       if (ent._external) {
+        if (!rt.running) {
+          if (ent._meshHolder && !ent._meshDirect) {
+            ent._meshHolder.removeFromParent();
+            ent._meshHolder = null; ent._meshOffsetNode = null;
+          }
+          if (ent._editorModel) ent._editorModel.hidden = ent._editorHidden0;
+          const batched = ent._obj.userData && ent._obj.userData.batched;
+          ent._obj.visible = batched ? false : !(ent._obj.userData && ent._obj.userData.marker) && !ent._editorHidden0;
+          return;
+        }
+        // 编辑器合批里的模型由 batch slot 隐藏；运行期销毁只隐藏当前这一份。
+        if (ent._editorModel && ent._obj.userData && ent._obj.userData.batched) {
+          ent._editorModel.hidden = this.running ? true : ent._editorHidden0;
+          return;
+        }
         // 外部对象属于编辑器场景，运行期 destroy 只隐藏，退出时按原可见性恢复。
         rt._hidExternals = rt._hidExternals || new Map();
         if (!rt._hidExternals.has(ent._obj)) rt._hidExternals.set(ent._obj, ent._obj.visible);
@@ -2753,6 +2770,10 @@ export class GameRuntime {
     // 编辑器的实体标记盒在运行模式里没有意义，start() 里已经关掉了。
     // 这一句是它复活的地方：标记盒的 group 就是外部实体的 _obj，
     // 无条件 ent._obj.visible = !ent.meshInvisible 等于每帧把关掉的框全部打开。
+    if (ent._meshDirect && ent._editorModel && ent._obj.userData && ent._obj.userData.batched) {
+      ent._editorModel.hidden = ent.meshInvisible || ent.destroyed;
+      return;
+    }
     ent._obj.visible = ent._obj.userData && ent._obj.userData.marker ? false : !ent.meshInvisible;
     if (!ent._external) ent._obj.position.set(ent.position.x, ent.position.y, ent.position.z);
     if (ent._obj.visible && !ent._external && ent._lookYaw != null) ent._obj.rotation.y = ent._lookYaw;
@@ -3256,20 +3277,47 @@ void main() {
       }
     }
   }
+  _ensureMeshNodes(ent) {
+    if (ent._meshHolder) return;
+    ent._meshHolder = new THREE.Group();
+    ent._meshOffsetNode = new THREE.Group();
+    ent._meshHolder.add(ent._meshOffsetNode);
+    ent._obj.add(ent._meshHolder);
+  }
+  _convertDirectMesh(ent) {
+    const source = ent._obj;
+    const clone = source.clone(true);
+    clone.visible = true;
+    clone.position.set(0, 0, 0); clone.quaternion.identity(); clone.scale.set(1, 1, 1);
+    clone.traverse((m) => {
+      if (!m.material) return;
+      m.material = Array.isArray(m.material) ? m.material.map((mt) => mt.clone()) : m.material.clone();
+    });
+    ent._meshDirect = false;
+    if (ent._editorModel) ent._editorModel.hidden = true;
+    ent._meshHolder = null; ent._meshOffsetNode = null;
+    this._ensureMeshNodes(ent);
+    this._hideExternalSource(ent);
+    source.visible = true;
+    ent._meshOffsetNode.add(clone);
+  }
   _setMesh(ent, name) {
     ent._meshName = name || "";
     if (!ent._obj) return;
-    if (!ent._meshHolder) {
-      ent._meshHolder = new THREE.Group();
-      ent._meshOffsetNode = new THREE.Group();
-      ent._meshHolder.add(ent._meshOffsetNode);
-      ent._obj.add(ent._meshHolder);
+    const base = String(name || "").replace(/.*[\\/]/, "").replace(/\.(vb|vox|glb|gltf|fbx|obj)$/i, "");
+    // 编辑器已加载的场景模型直接复用；只有脚本换网格或改外观时才克隆。
+    if (ent._external && !ent._meshDirect && !ent._meshHolder && ent._obj.userData && ent._obj.userData.officialPivot) {
+      ent._meshDirect = true; ent._meshDirectBase = base; ent._meshHolder = ent._obj;
+      this._syncEntityVisibility(ent);
+      return;
     }
+    if (ent._meshDirect && base === ent._meshDirectBase) { this._syncEntityVisibility(ent); return; }
+    if (ent._meshDirect) this._convertDirectMesh(ent);
+    this._ensureMeshNodes(ent);
     while (ent._meshOffsetNode.children.length) ent._meshOffsetNode.remove(ent._meshOffsetNode.children[0]);
     ent._mixer = null;
     ent._clips = null;
     if (!name) { this._syncEntityVisibility(ent); return; }
-    const base = String(name).replace(/.*[\\/]/, "").replace(/\.(vb|vox|glb|gltf|fbx|obj)$/i, "");
     const asset = (this.assets.meshes || {})[base];
     const attach = (object) => {
       const clone = object.clone(true);
@@ -3308,6 +3356,17 @@ void main() {
     this._syncEntityVisibility(ent);
   }
   _applyMeshTransform(ent) {
+    if (ent._meshDirect) {
+      const ds = toVec3(ent.meshScale, new GameVector3(1, 1, 1));
+      const dq = ent.meshOrientation, dc = ent.meshColor, doff = toVec3(ent.meshOffset);
+      const changed = Math.abs(ds.x - 1) > 1e-6 || Math.abs(ds.y - 1) > 1e-6 || Math.abs(ds.z - 1) > 1e-6
+        || Math.abs(doff.x) > 1e-6 || Math.abs(doff.y) > 1e-6 || Math.abs(doff.z) > 1e-6
+        || (dq && (Math.abs(dq.x) > 1e-6 || Math.abs(dq.y) > 1e-6 || Math.abs(dq.z) > 1e-6 || Math.abs(dq.w - 1) > 1e-6))
+        || (dc && (Math.abs(dc.red - 1) > 1e-6 || Math.abs(dc.green - 1) > 1e-6 || Math.abs(dc.blue - 1) > 1e-6 || Math.abs(dc.alpha - 1) > 1e-6))
+        || !!ent.meshMetalness || !!ent.meshEmissive || !!ent.meshShininess;
+      if (!changed) return;
+      this._convertDirectMesh(ent);
+    }
     const holder = ent._meshHolder;
     if (!holder || !holder.children.length) return;
     const s = toVec3(ent.meshScale, new GameVector3(1 / 64, 1 / 64, 1 / 64));
