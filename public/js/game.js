@@ -3028,24 +3028,26 @@ export class GameRuntime {
     // 原来这里是 clamp(1 - max(0,y)*2.4, 0, 1)：太阳一落到地平线就直接算"全黑"，
     // 于是运行时黎明/黄昏的 night=1，而编辑器同一时刻是 0.5 —— 晨昏蒙影在两边不是一回事。
     const night = nightFromElev(this.sunDirection.y);
+    // 自然天空保留夜空蓝色：午夜不再把六个天空通道同时压到原来的 1/4 变成灰黑。
+    const skyNight = this.lightMode === "natural" ? Math.min(night, 0.55) : night;
     r.setTerrain({
       // 不能把 y 夹成 Math.max(0.05, y)：renderer 是从 sunDir.y 反推 night 的，
       // 而这个向量还要按长度归一，z 分量 0.3 会把夹出来的 0.05 稀释成 0.164 ——
       // 于是**午夜的天空比黎明还亮**（实测 night：午夜 0.000 / 黎明 0.148）。
       // 太阳该落下去就让它落下去，夜晚度改用下面显式传进去的同一个 night。
       sunDir: [this.sunDirection.x, this.sunDirection.y, this.sunDirection.z],
-      night,
+      night: this.lightMode === "natural" ? skyNight : night,
       // 亮度必须夹到 0..1：官方 blob 的 sky.sunColor 实测是**千分制**（赤碧城存 1000），
       // 六面天光走 rgbHex 时已被 clamp01 救回，只有这一条是直接把颜色当亮度乘出去的，
       // 于是老存档即使不重新导入也不会把画面糊成一片白。
       sunIntensity: Math.min(1, luma(this.sunLight)) * (1 - night * 0.9) * 2.6,
       ambient: Number.isFinite(+this.globalLight) ? Math.max(0, Math.min(1, +this.globalLight)) : 0.1 + (1 - night) * 0.18,
-      skyTop: rgbHex(this.skyTopLight, night),
-      skyBottom: rgbHex(this.skyBottomLight, night),
-      skyLeft: rgbHex(this.skyLeftLight, night), skyRight: rgbHex(this.skyRightLight, night),
-      skyFront: rgbHex(this.skyFrontLight, night), skyBack: rgbHex(this.skyBackLight, night),
+      skyTop: rgbHex(this.skyTopLight, skyNight),
+      skyBottom: rgbHex(this.skyBottomLight, skyNight),
+      skyLeft: rgbHex(this.skyLeftLight, skyNight), skyRight: rgbHex(this.skyRightLight, skyNight),
+      skyFront: rgbHex(this.skyFrontLight, skyNight), skyBack: rgbHex(this.skyBackLight, skyNight),
       globalLight: this.globalLight,
-      fogColor: rgbHex(this.fogColor, night),
+      fogColor: this.lightMode === "natural" ? rgbHex(this.skyTopLight, skyNight) : rgbHex(this.fogColor, night),
       fogDensity: env.fogEnabled ? (env.fogUniformDensity ?? env.fogDensity ?? this.fogUniformDensity) : this.fogUniformDensity,
       fogStartDistance: env.fogEnabled ? (env.fogStartDistance ?? this.fogStartDistance) : this.fogStartDistance,
       maxFog: env.fogEnabled ? (env.fogMax ?? this.maxFog) : this.maxFog,

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import * as THREE from "../public/vendor/three/three.module.js";
 import { GameRuntime } from "../public/js/game.js";
 import { GamePlayerMoveState, GameQuaternion, GameRGBAColor, GameVector3, makeChannel, normalizeModelPivot } from "../public/js/gapi.js";
-import { importProjectZip } from "../public/js/io.js";
+import { fromOfficialEnvironment, importProjectZip } from "../public/js/io.js";
 
 globalThis.window = { devicePixelRatio: 1 };
 globalThis.location = { href: "http://127.0.0.1/edit/model-pivot-test" };
@@ -105,6 +105,16 @@ const between = GameQuaternion.rotationBetween(new GameVector3(1, 0, 0), new Gam
 assert.ok(Math.abs(between.w - Math.SQRT1_2) < 1e-6 && Math.abs(between.z - Math.SQRT1_2) < 1e-6,
   "rotationBetween must use the official w,x,y,z constructor order");
 
+const naturalSky = fromOfficialEnvironment({
+  fog: { fogColor: { r: 0, g: 0, b: 0 } },
+  sky: { skyType: 0, sunPhase: 0.75, sunColor: { r: 0, g: 0, b: 0 }, skyTop: { r: 0, g: 0, b: 0 } },
+});
+assert.equal(naturalSky.lightMode, "natural", "skyType 0 must use the natural sky");
+assert.ok(!naturalSky.skyTopLight && !naturalSky.sunLight && !naturalSky.fogColor,
+  "natural sky must ignore placeholder zero colors");
+const manualSky = fromOfficialEnvironment({ sky: { skyType: 1, skyTop: { r: 0.2, g: 0.4, b: 0.8 } } });
+assert.ok(manualSky.skyTopLight && manualSky.lightMode === "manual");
+
 const packagePath = "/Users/zeroneil/Desktop/神岛地图/[恒光学院].zip";
 if (fs.existsSync(packagePath)) {
   const imported = await importProjectZip(new Blob([fs.readFileSync(packagePath)]));
@@ -114,4 +124,4 @@ if (fs.existsSync(packagePath)) {
     "official companion model metadata must be persisted with the mesh");
 }
 
-console.log("model pivot: 15 assertions passed");
+console.log("model pivot: 18 assertions passed");

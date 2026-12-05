@@ -513,8 +513,9 @@ vec2 fxTileRect(float t){
     this.skyMat.uniforms.uCloud.value = this.weather.cloud;
     if (!this._weatherInit && (this.weather.rain > 0 || this.weather.snow > 0)) this._initWeather();
     if (!this._weatherInit) return;
+    const snowSize = Math.max(+X.snowSizeLo || 0, +X.snowSizeHi || 0);
     this._rainPts.visible = this.weather.rain > 0;
-    this._snowPts.visible = this.weather.snow > 0;
+    this._snowPts.visible = this.weather.snow > 0 && snowSize > 0;
     if (this._rain) {
       const R = this._rain;
       R.pts.material.color.copy(colorOf(X.rainColor, 0xbfc9cc));

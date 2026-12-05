@@ -228,9 +228,15 @@ function rgb01(c) {
 
 export function fromOfficialEnvironment(env = {}) {
   const o = {};
+  const s = env.sky || {};
+  const skyType = s.skyType == null ? 0 : +s.skyType;
+  o.skyType = skyType;
+  o.lightMode = skyType === 0 ? "natural" : "manual";
   if (env.drawDistance != null) o.drawDistance = +env.drawDistance;
   const f = env.fog || {};
-  if (rgb01(f.fogColor)) o.fogColor = rgb01(f.fogColor);
+  const fogColor = rgb01(f.fogColor);
+  // 自然天空的雾色字段由官方导出器写成 0 时只是占位，不该把世界变成黑雾。
+  if (fogColor && (skyType !== 0 || fogColor.red || fogColor.green || fogColor.blue)) o.fogColor = fogColor;
   if (f.fogDensity != null) o.fogUniformDensity = +f.fogDensity;
   if (f.fogHeightFalloff != null) o.fogHeightFalloff = +f.fogHeightFalloff;
   if (f.fogHeightOffset != null) o.fogHeightOffset = +f.fogHeightOffset;
@@ -250,17 +256,18 @@ export function fromOfficialEnvironment(env = {}) {
   if (k.size) { o.snowSizeLo = +k.size.w || 0; o.snowSizeHi = +k.size.h || 0; }
   if (k.spinSpeed != null) o.snowSpinSpeed = +k.spinSpeed;
   if (k.texture != null) o.snowTexture = String(k.texture);
-  const s = env.sky || {};
   if (s.gamma != null) o.gamma = +s.gamma;
   if (s.globalLight != null) o.globalLight = +s.globalLight;
   if (s.lunarPhase != null) o.lunarPhase = +s.lunarPhase;
-  if (s.skyType != null) o.skyType = +s.skyType;
   if (s.sunFrequency != null) o.sunFrequency = +s.sunFrequency;
   if (s.sunPhase != null) o.sunPhase = +s.sunPhase;
-  if (s.sunDirection) o.sunDirection = [s.sunDirection.x || 0, s.sunDirection.y || 1, s.sunDirection.z || 0];
-  if (rgb01(s.sunColor)) o.sunLight = rgb01(s.sunColor);   // 千分制在这里被收回来，见 color01 的注释
-  for (const [key, mine] of [["skyLeft", "skyLeftLight"], ["skyRight", "skyRightLight"], ["skyBottom", "skyBottomLight"], ["skyTop", "skyTopLight"], ["skyFront", "skyFrontLight"], ["skyBack", "skyBackLight"]]) {
-    if (rgb01(s[key])) o[mine] = rgb01(s[key]);
+  // 自然天空的六面色/太阳色由 sunPhase 实时推导；只有 COLORS 模式才使用导出的颜色字段。
+  if (skyType !== 0) {
+    if (s.sunDirection) o.sunDirection = [s.sunDirection.x || 0, s.sunDirection.y || 1, s.sunDirection.z || 0];
+    if (rgb01(s.sunColor)) o.sunLight = rgb01(s.sunColor);
+    for (const [key, mine] of [["skyLeft", "skyLeftLight"], ["skyRight", "skyRightLight"], ["skyBottom", "skyBottomLight"], ["skyTop", "skyTopLight"], ["skyFront", "skyFrontLight"], ["skyBack", "skyBackLight"]]) {
+      if (rgb01(s[key])) o[mine] = rgb01(s[key]);
+    }
   }
   return o;
 }
