@@ -90,6 +90,18 @@ const status = await fetch(BASE + "/api/boxplay/status").then((r) => r.json());
 ok("本机 CLI 状态可查询", typeof status.ok === "boolean", JSON.stringify(status).slice(0, 160));
 ok("默认使用内置 CLI 副本", status.cliSource === "builtin" && /^\d+\.\d+\.\d+$/.test(status.cliVersion), `${status.cliSource} ${status.cliVersion}`);
 
+const catalog = await fetch(BASE + "/api/boxplay/commands").then((r) => r.json());
+const cmdIds = (catalog.commands || []).map((c) => c.id);
+ok("CLI 命令目录覆盖全部命令面", cmdIds.length >= 20 && ["inspect", "check", "dev", "upload", "cover", "doctor", "delivery", "mcp", "assets-search", "voxa-upload", "setup"].every((id) => cmdIds.includes(id)), cmdIds.length + " commands");
+const doctorRun = await fetch(BASE + "/api/boxplay/run", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "doctor", values: {} }),
+}).then((r) => r.json());
+ok("控制台能运行 doctor 命令", doctorRun.ok === true && doctorRun.result.code === 0, String(doctorRun.result.stderr || "").slice(0, 120));
+const inspectRun = await fetch(BASE + "/api/boxplay/run", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "inspect", values: {}, worldId: WORLD_ID }),
+}).then((r) => r.json());
+ok("控制台能运行 inspect 命令", inspectRun.ok === true && inspectRun.result.code === 0, String(inspectRun.result.stderr || "").slice(0, 120));
+
 const checkOnly = await fetch(BASE + `/api/boxplay/${WORLD_ID}/check`, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "BoxPlay 测试图", notes: "仅检查" }),
 }).then((r) => r.json());
@@ -181,6 +193,9 @@ ok("编辑器加载了 BoxPlay 发布按钮", await s.evaluate(`!!document.getEl
 ok("编辑器加载了 BoxPlay 账号入口", await s.evaluate(`!!document.getElementById("btnBoxPlayAccount") && document.body.textContent.includes("BoxPlay 账号…")`));
 const accountOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayAccountDialog({ worldId: '${WORLD_ID}' }); return !!document.querySelector('.bp-auth') || !!document.getElementById('bpLogin'); })()`);
 ok("账号对话框能打开", accountOk === true);
+ok("编辑器加载了 BoxPlay 控制台入口", await s.evaluate(`!!document.getElementById("btnBoxPlayConsole") && document.body.textContent.includes("BoxPlay 控制台…")`));
+const consoleOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); await m.openBoxPlayConsole({ worldId: '${WORLD_ID}' }); return document.querySelectorAll('.bp-cmdcard').length >= 20; })()`);
+ok("控制台能渲染全部命令卡片", consoleOk === true);
 ok("文件菜单里有导入/导出与发布入口", await s.evaluate(`document.body.textContent.includes("导入 BoxPlay 网页项目") && document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
 const dialogOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayDialog({ worldId: '${WORLD_ID}', name: 'BoxPlay 测试图' }); return !!document.querySelector('.bp-dialog'); })()`);
 ok("发布对话框能打开", dialogOk === true);

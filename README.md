@@ -55,7 +55,7 @@ node start.mjs --port=5173 --no-open
 先在编辑器里点“发布到 BoxPlay”（顶栏上传图标，或文件菜单同名项），或在工作台一行的 `BP` 按钮。
 CLI 已经内置在 `vendor/boxplay-cli/`，不需要 `npm install`：生成 `boxplay.json + dist/` → `check` → `upload`。
 模型的 glTF 总量超过 BoxPlay 48 MiB 预算时会自动切到 `.bin + .json` 紧凑格式，四张官方图都已逐张用 CLI 检查通过。
-编辑器顶栏的“BoxPlay 账号”能做设备码登录、登出、关联已有作品；发布对话框还能“仅检查”、导出 ZIP、本地预览、生成封面、解除本机关联、复制等价命令。
+编辑器顶栏的“BoxPlay 账号”能做设备码登录、登出、关联已有作品；“BoxPlay 控制台”覆盖全部 23 条 CLI 命令，长驻的 `dev` / `mcp` 可随时停止。发布对话框还能“仅检查”、导出 ZIP、本地预览、生成封面、解除本机关联、复制等价命令。
 首次上传只会创建私有作品并给出审核链接；已有作品勾选“发布更新”才会调用 `--publish`。
 发布成功后作品 ID 写回世界存档，下次改图继续更新同一个作品，不会重复建新作品。
 工作台的“批量导出 BP”把多个世界打成一个项目集 ZIP，导出的 ZIP 也能从文件菜单导入回来。
@@ -66,6 +66,8 @@ CLI 已经内置在 `vendor/boxplay-cli/`，不需要 `npm install`：生成 `bo
 ```bash
 npm run export:boxplay -- --world <世界ID> --out ./BoxPlay-web-project.zip
 ```
+
+![BoxPlay 全面接入更新海报](docs/img/boxplay-updates-poster.png)
 
 检查与验证：`npm run test:boxplay` 会真实调用 CLI `check`，并在无头浏览器里把导出的静态项目跑进运行态；测试里的上传用假 CLI，不会提交到账号。
 

@@ -35,6 +35,26 @@ export async function linkWork({ worldId, workId }) {
 export async function generateCover({ worldId, title, description }) {
   return request(`/api/boxplay/${encodeURIComponent(worldId)}/cover`, { title, description });
 }
+export async function commandCatalog() {
+  return request("/api/boxplay/commands");
+}
+export async function runBoxPlayCommand({ command, values, worldId }) {
+  return request("/api/boxplay/run", { command, values, worldId });
+}
+export async function sessionStatus(id) {
+  return request("/api/boxplay/session/" + encodeURIComponent(id));
+}
+export async function stopSession(id) {
+  return request("/api/boxplay/session/stop", { id });
+}
+export async function importBoxProject(file, values = {}) {
+  const r = await fetch("/api/boxplay/import?" + new URLSearchParams({ name: file.name }), {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await file.arrayBuffer(),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || "导入失败");
+  return j;
+}
 
 export async function exportProject({ worldId, title, description }) {
   const j = await request(`/api/boxplay/${encodeURIComponent(worldId)}/export`, { title, description });
@@ -87,6 +107,103 @@ function historyHtml(history, workId) {
     return `<div class="bp-hrow"><span>${esc(when)} · ${label}</span> ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${title}</a>` : title}</div>`;
   }).join("");
   return rows || '<div class="bp-hrow dim">还没有发布记录</div>';
+}
+
+export async function openBoxPlayConsole({ worldId = "", name = "" } = {}) {
+  const catalog = await commandCatalog();
+  const commands = catalog.commands || [];
+  const groups = [...new Set(commands.map((c) => c.group))];
+  const wrap = document.createElement("div");
+  wrap.className = "modal show";
+  const tabs = groups.map((g, i) => `<button class="bp-tab${i === 0 ? " on" : ""}" data-g="${esc(g)}">${esc(g)}</button>`).join("");
+  const cards = groups.map((g) => `<div class="bp-group" data-g="${esc(g)}"${g === groups[0] ? "" : " hidden"}>${commands.filter((c) => c.group === g && c.group !== "账号").map((c, i) => {
+    const fields = c.args.map((a) => {
+      const id = `${c.id}-${a.key}`;
+      if (a.type === "bool") return `<label class="bp-check"><input id="${esc(id)}" type="checkbox"/> ${esc(a.label)}</label>`;
+      if (a.type === "enum") return `<label>${esc(a.label)}<select id="${esc(id)}">${(a.options || []).map((o) => `<option value="${esc(o)}">${o || "不指定"}</option>`).join("")}</select></label>`;
+      return `<label>${esc(a.label)}<input id="${esc(id)}" value="${esc(a.default || "")}" placeholder="${esc(a.label)}"/></label>`;
+    }).join("");
+    return `<div class="bp-cmdcard" data-cmd="${esc(c.id)}"><div class="bp-cardhead"><b>${esc(c.label)}</b><code>${esc(c.path)}</code></div><p>${esc(c.hint)}</p>${fields}<div class="bp-cardacts"><button class="bp-run">运行</button>${c.long ? '<button class="bp-stop" hidden>停止</button>' : ""}</div><pre class="bp-out" hidden></pre></div>`;
+  }).join("")}</div>`).join("");
+  wrap.innerHTML = `<div class="modal-box bp-console">
+    <div class="modal-title">BoxPlay 控制台</div>
+    <p class="bp-hint">CLI 全部命令面：工程、账号、素材、Voxa、自动化与工具链。所有命令都走内置 CLI，写操作仍需你在这里点“运行”。</p>
+    <div class="bp-tabs">${tabs}</div>
+    <button id="bpConsoleAccount" class="bp-copy">打开账号面板（登录 / 登出 / 关联作品）</button>
+    <div class="bp-group" data-g="账号">
+      <div class="bp-cmdcard"><div class="bp-cardhead"><b>导入 .boxproject</b><code>boxplay import</code></div>
+        <p>把官方工程包转成 React + Vite 项目，保存到本机的 BoxPlay 工作目录。</p>
+        <label>工程包<input id="bpImportFile" type="file" accept=".boxproject"/></label>
+        <label class="bp-check"><input id="bpImportMaps" type="checkbox"/> 只列出地图 ID</label>
+        <label class="bp-check"><input id="bpImportMissing" type="checkbox"/> 允许缺失地形</label>
+        <label>入口地图 ID<input id="bpImportEntry" placeholder="可选"/></label>
+        <div class="bp-cardacts"><button id="bpImportRun">导入</button></div><pre class="bp-out" hidden></pre>
+      </div>
+    </div>
+    ${cards}
+    <div class="modal-actions"><button id="bpConsoleClose">关闭</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const $ = (id) => wrap.querySelector("#" + id);
+  const close = () => wrap.remove();
+  $("bpConsoleClose").onclick = close;
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+
+  wrap.querySelectorAll(".bp-tab").forEach((tab) => {
+    tab.onclick = () => {
+      wrap.querySelectorAll(".bp-tab").forEach((t) => t.classList.toggle("on", t === tab));
+      wrap.querySelectorAll(".bp-group").forEach((g) => { g.hidden = g.dataset.g !== tab.dataset.g; });
+    };
+  });
+  $("bpConsoleAccount").onclick = () => openBoxPlayAccountDialog({ worldId, name });
+
+  const valuesOf = (card) => {
+    const values = {};
+    card.querySelectorAll("input[id], select[id]").forEach((el) => {
+      const key = el.id.slice(card.dataset.cmd.length + 1);
+      values[key] = el.type === "checkbox" || el.tagName === "SELECT" ? (el.type === "checkbox" ? el.checked : el.value) : el.value;
+    });
+    return values;
+  };
+  wrap.querySelectorAll(".bp-cmdcard[data-cmd]").forEach((card) => {
+    const out = card.querySelector(".bp-out");
+    const show = (text) => { out.hidden = false; out.textContent = String(text || "").slice(0, 20000); };
+    card.querySelector(".bp-run").onclick = async () => {
+      const risky = ["setup", "logout", "delivery", "voxa-upload", "upload"];
+      if (risky.includes(card.dataset.cmd) && !confirm("这个命令会改变本机 CLI、账号或线上作品状态。确定继续？")) return;
+      const btn = card.querySelector(".bp-run");
+      btn.disabled = true; show("正在运行…");
+      try {
+        const r = await runBoxPlayCommand({ command: card.dataset.cmd, values: valuesOf(card), worldId });
+        const result = r.result || {};
+        if (result.session && result.session.id) {
+          const stop = card.querySelector(".bp-stop");
+          if (stop) { stop.hidden = false; stop.onclick = async () => { await stopSession(result.session.id); show("已停止"); }; }
+          const poll = setInterval(async () => {
+            try {
+              const s = (await sessionStatus(result.session.id)).session || {};
+              show((s.url ? "地址：" + s.url + "\n\n" : "") + (s.lines || []).join("\n"));
+              if (s.done) clearInterval(poll);
+            } catch (e) { show(e.message || e); clearInterval(poll); }
+          }, 1000);
+          return;
+        }
+        show(result.stderr || JSON.stringify(result.result || result, null, 2));
+      } catch (e) { show("运行失败：" + (e.message || e)); }
+      finally { btn.disabled = false; }
+    };
+  });
+  $("bpImportRun").onclick = async () => {
+    const out = $("bpImportRun").closest(".bp-cmdcard").querySelector(".bp-out");
+    const file = $("bpImportFile").files && $("bpImportFile").files[0];
+    if (!file) { out.hidden = false; out.textContent = "先选一个 .boxproject 文件"; return; }
+    out.hidden = false; out.textContent = "正在导入…";
+    try {
+      const j = await importBoxProject(file, { listMaps: $("bpImportMaps").checked, allowMissingTerrain: $("bpImportMissing").checked, entryMap: $("bpImportEntry").value.trim() });
+      out.textContent = "导入完成：" + j.outDir + "\n" + (j.files || []).slice(0, 40).join("\n");
+    } catch (e) { out.textContent = "导入失败：" + (e.message || e); }
+  };
+  return wrap;
 }
 
 export function openBoxPlayAccountDialog({ worldId = "", name = "" } = {}) {
@@ -295,6 +412,6 @@ if (typeof window !== "undefined") {
   window.__boxplay = {
     status, login, loginStatus, cancelLogin, logout, linkWork, generateCover,
     exportProject, batchExportWorlds, checkProject, publishProject, unlinkWork, previewUrl,
-    openBoxPlayDialog, openBoxPlayAccountDialog,
+    openBoxPlayDialog, openBoxPlayAccountDialog, openBoxPlayConsole,
   };
 }

@@ -421,6 +421,7 @@ const boxplay = createBoxPlay({
   dataRoot: DATA_ROOT,
   worldPath,
   readWorld,
+  writeWorld,
   assetDirs: [ASSETS, ASSETS_IN_TREE],
 });
 
@@ -434,12 +435,29 @@ async function boxplayBody(req, limit = 1024 * 1024) {
   }
   return JSON.parse(Buffer.concat(chunks, size).toString("utf8") || "{}");
 }
+async function boxplayRaw(req, limit = 256 * 1024 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error("文件过大");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
 function cliFault(step, r) {
   const msg = String(r.stderr || r.stdout || "").trim().split("\n").filter(Boolean).slice(-4).join(" ").slice(0, 1200);
   return new Error(`${step} 失败${msg ? "：" + msg : `（退出码 ${r.code}）`}`);
 }
 async function handleBoxPlayApi(req, res, url, parts) {
   if (!isLoopback(req.socket && req.socket.remoteAddress)) return json(res, 403, { error: "BoxPlay 发布只对本机开放" });
+  if (req.method === "GET" && parts[2] === "commands") {
+    return json(res, 200, { ok: true, commands: boxplay.commandCatalog() });
+  }
+  if (req.method === "GET" && parts[2] === "session" && parts[3]) {
+    const snap = boxplay.processSnapshot(String(parts[3]));
+    return snap ? json(res, 200, { ok: true, session: snap }) : json(res, 404, { ok: false, error: "会话不存在" });
+  }
   if (req.method === "GET" && parts[2] === "status") {
     const r = await boxplay.status();
     return json(res, 200, { ok: r.code === 0, result: r.result, cliSource: r.cliSource, cliVersion: r.cliVersion, nodeMajor: r.nodeMajor, error: r.code === 0 ? "" : String(r.stderr || "").slice(0, 2000) });
@@ -462,9 +480,29 @@ async function handleBoxPlayApi(req, res, url, parts) {
   if (origin && host && origin !== "http://" + host && origin !== "https://" + host) {
     return json(res, 403, { error: "跨站请求不能触发 BoxPlay 发布" });
   }
+  if (req.method === "POST" && parts[2] === "import") {
+    try {
+      const bytes = await boxplayRaw(req);
+      const j = boxplay.importBoxProjectFile({ name: url.searchParams.get("name") || "upload.boxproject", bytes });
+      return json(res, j.result.code === 0 ? 200 : 400, { ok: j.result.code === 0, result: j.result.result, stderr: String(j.result.stderr || "").slice(0, 4000), outDir: j.outDir, files: j.files });
+    } catch (e) { return json(res, 400, { ok: false, error: String(e && e.message || e) }); }
+  }
   let body;
   try { body = await boxplayBody(req); }
   catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+  if (parts[2] === "commands-run" || parts[2] === "run") {
+    try {
+      const r = await boxplay.runCommand({ command: String(body.command || ""), values: body.values || {}, worldId: String(body.worldId || "") });
+      return json(res, 200, { ok: true, result: r });
+    } catch (e) { return json(res, 400, { ok: false, error: String(e && e.message || e) }); }
+  }
+  if (parts[2] === "session") {
+    if (parts[3] === "stop") return json(res, 200, { ok: boxplay.stopProcessSession(String(body.id || "")) });
+    try {
+      const r = await boxplay.runCommand({ command: String(body.command || ""), values: body.values || {}, worldId: String(body.worldId || "") });
+      return json(res, 200, { ok: true, session: r });
+    } catch (e) { return json(res, 400, { ok: false, error: String(e && e.message || e) }); }
+  }
   if (parts[2] === "login") {
     if (parts[3] === "cancel") return json(res, 200, { ok: boxplay.cancelLogin(String(body.id || "")) });
     const s = boxplay.startLogin({ site: String(body.site || "") });

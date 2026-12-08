@@ -142,6 +142,7 @@ export function createBoxPlay({
   dataRoot,
   worldPath,
   readWorld,
+  writeWorld = () => {},
   assetDirs = [],
 } = {}) {
   if (!dataRoot || typeof worldPath !== "function" || typeof readWorld !== "function") {
@@ -464,9 +465,168 @@ export function createBoxPlay({
     return { file: target, name: path.basename(target), bytes: fs.statSync(target).size, files: files.length, projects: built };
   }
 
+  const COMMAND_CATALOG = [
+    { id: "status", group: "账号", label: "登录状态", path: "status", cwd: "root", hint: "显示登录状态、站点与工程关联", args: [] },
+    { id: "login", group: "账号", label: "设备登录", path: "login", cwd: "root", hint: "用设备码授权本机 CLI；账号面板里有轮询界面", args: [{ key: "site", label: "站点 URL", type: "text" }] },
+    { id: "logout", group: "账号", label: "退出登录", path: "logout", cwd: "root", hint: "撤销本机设备授权并删除本地凭据", args: [] },
+    { id: "link", group: "账号", label: "关联作品", path: "link", cwd: "project", hint: "把当前工程绑定到已有 BoxPlay 作品", args: [{ key: "workId", label: "作品 ID", type: "flag" }] },
+    { id: "inspect", group: "项目", label: "识别工程", path: "inspect", cwd: "project", hint: "检测框架、构建目录、元数据与素材预算", args: [{ key: "target", label: "目标（目录或 ZIP）", type: "path", default: "./dist" }] },
+    { id: "check", group: "项目", label: "检查构建", path: "check", cwd: "project", hint: "检查入口、资源、封面、平台能力；--online 需要登录", args: [{ key: "target", label: "目标", type: "path", default: "./dist" }, { key: "online", label: "联网检查权限", type: "bool" }, { key: "project", label: "作品 ID", type: "flag" }, { key: "notes", label: "说明", type: "flag" }] },
+    { id: "sdk", group: "项目", label: "安装 / 更新 SDK", path: "sdk", cwd: "project", hint: "写入 @boxplay/sdk 与 schema 配置", args: [{ key: "box3", label: "同时安装 Box3 场景库", type: "bool" }, { key: "site", label: "站点 URL", type: "text" }] },
+    { id: "dev", group: "项目", label: "CLI 本地预览", path: "dev", cwd: "project", long: true, hint: "启动带侧栏的预览服务，可停止", args: [{ key: "target", label: "目标", type: "path", default: "./dist" }, { key: "scene", label: "场景 ID", type: "text" }, { key: "with", label: "平台能力", type: "csv" }, { key: "players", label: "测试玩家数 1-8", type: "number" }, { key: "noInspector", label: "隐藏侧栏", type: "bool" }, { key: "project", label: "作品 ID", type: "text" }] },
+    { id: "upload", group: "项目", label: "上传构建", path: "upload", cwd: "project", hint: "首次上传建私有作品；勾选发布更新才加 --publish", args: [{ key: "target", label: "目标", type: "path", default: "./dist" }, { key: "project", label: "作品 ID", type: "flag" }, { key: "ci", label: "CI 平台（github/gitee）", type: "flag" }, { key: "publish", label: "发布公开更新", type: "bool" }, { key: "notes", label: "更新说明", type: "flag" }] },
+    { id: "cover", group: "项目", label: "生成封面", path: "cover", cwd: "project", hint: "CLI 在线生成 768×1024 WebP，消耗账号每日额度", args: [{ key: "title", label: "标题", type: "text" }, { key: "description", label: "简介", type: "text" }, { key: "dimension", label: "维度", type: "enum", options: ["", "2d", "3d"] }, { key: "out", label: "输出路径", type: "path", default: "dist/cover.webp" }] },
+    { id: "doctor", group: "工具", label: "工具链体检", path: "doctor", cwd: "root", hint: "对比 CLI、SDK、预览协议与 Skills 版本", args: [{ key: "online", label: "同时比对线上版本", type: "bool" }, { key: "site", label: "站点 URL", type: "text" }] },
+    { id: "check-update", group: "工具", label: "检查 CLI 更新", path: "check-update", cwd: "root", hint: "只报告线上最新版与更新命令，不自动改文件", args: [{ key: "site", label: "站点 URL", type: "text" }] },
+    { id: "setup", group: "工具", label: "安装 CLI / Skills / MCP", path: "setup", cwd: "root", hint: "会把共享 Skills、MCP 配置与全局 boxplay 命令写到用户目录", args: [] },
+    { id: "delivery", group: "自动化", label: "CI 交付配置", path: "delivery", cwd: "project", hint: "读取 boxplay.json 的 delivery 并同步仓库工作流", args: [{ key: "action", label: "动作", type: "enum", options: ["", "rotate", "revoke"] }, { key: "project", label: "作品 ID", type: "text" }] },
+    { id: "mcp", group: "自动化", label: "启动 MCP 服务", path: "mcp", cwd: "root", long: true, hint: "给 AI 助手提供项目检查、预览、封面与素材工具", args: [{ key: "site", label: "站点 URL", type: "text" }] },
+    { id: "assets-search", group: "素材", label: "搜索素材", path: "assets search", cwd: "project", hint: "搜索画廊或个人素材库", args: [{ key: "keywords", label: "关键词", type: "text" }, { key: "scope", label: "范围", type: "enum", options: ["", "gallery", "mine"] }, { key: "category", label: "分类 ID", type: "text" }, { key: "limit", label: "数量 1-18", type: "number" }, { key: "cursor", label: "游标", type: "text" }] },
+    { id: "assets-add", group: "素材", label: "添加素材", path: "assets add", cwd: "project", hint: "按 ID 取回 GLB 并记录作者与校验和", args: [{ key: "id", label: "素材 ID", type: "text" }, { key: "out", label: "输出 GLB", type: "path", default: "assets/model.glb" }] },
+    { id: "assets-download", group: "素材", label: "下载素材", path: "assets download", cwd: "project", hint: "只下载 GLB，不写项目清单", args: [{ key: "id", label: "素材 ID", type: "text" }, { key: "out", label: "输出 GLB", type: "path", default: "assets/model.glb" }] },
+    { id: "voxa-build", group: "Voxa", label: "构建模型", path: "voxa build", cwd: "project", hint: "从 model.json 生成可编辑 voxaproject", args: [{ key: "name", label: "模型名", type: "text" }, { key: "model", label: "model.json 路径", type: "path", default: "model.json" }] },
+    { id: "voxa-inspect", group: "Voxa", label: "查看模型", path: "voxa inspect", cwd: "project", hint: "读取本地 Voxa 工程信息", args: [{ key: "name", label: "模型名", type: "text" }] },
+    { id: "voxa-preview", group: "Voxa", label: "预览模型", path: "voxa preview", cwd: "project", hint: "首次运行会安装并缓存图像处理工具", args: [{ key: "name", label: "模型名", type: "text" }, { key: "motion", label: "动作 ID", type: "text" }, { key: "time", label: "时间点（秒）", type: "number" }] },
+    { id: "voxa-export", group: "Voxa", label: "导出模型", path: "voxa export", cwd: "project", hint: "导出 .voxaproject 与/或 GLB", args: [{ key: "name", label: "模型名", type: "text" }, { key: "out", label: "voxaproject 路径", type: "path" }, { key: "glb", label: "GLB 路径", type: "path" }] },
+    { id: "voxa-upload", group: "Voxa", label: "上传模型", path: "voxa upload", cwd: "project", hint: "公开/私有上传或更新已有模型", args: [{ key: "name", label: "模型名", type: "text" }, { key: "visibility", label: "可见性", type: "enum", options: ["", "public", "private"] }, { key: "update", label: "更新模型 ID", type: "text" }, { key: "category", label: "分类", type: "enum", options: ["", "character", "prop", "vehicle", "building", "scene", "other"] }] },
+  ];
+  const commandCatalog = () => COMMAND_CATALOG.map(({ path: _path, cwd: _cwd, long: _long, args, ...rest }) => ({ ...rest, args: args.map((a) => ({ ...a })), long: !!_long }));
+
+  const safeText = (v, max = 500) => clean(v, max);
+  function safePath(v, fallback = "") {
+    const s = safeText(v || fallback, 300);
+    if (!s || s.includes("..") || s.includes("\\") || /[<>:"|?*\u0000-\u001f]/.test(s)) throw new Error("路径不合法：" + s);
+    return s;
+  }
+  function commandArgs(cmd, values = {}) {
+    const args = cmd.path.split(" ").filter(Boolean);
+    for (const def of cmd.args) {
+      const raw = values[def.key];
+      if (def.type === "bool") { if (raw) args.push("--" + def.key.replace(/([A-Z])/g, "-$1").toLowerCase()); continue; }
+      if (def.type === "flag") continue;
+      const v = raw === undefined || raw === "" ? def.default : raw;
+      if (v === undefined || v === null || v === "") continue;
+      if (def.type === "path") args.push(safePath(v, def.default));
+      else if (def.type === "number") {
+        const n = Math.max(Number(def.key === "players" ? 1 : 1), Math.min(Number(def.key === "limit" ? 18 : 9999), Number(v) || 0));
+        args.push(String(n));
+      } else if (def.type === "enum") {
+        if (!def.options.includes(String(v))) throw new Error(def.label + " 取值不合法");
+        if (v) args.push(String(v));
+      } else if (def.type === "csv") {
+        const list = String(v).split(/[,，]/).map((x) => x.trim()).filter((x) => /^(user|storage|leaderboards|multiplayer)$/.test(x));
+        if (list.length) args.push("--with", list.join(","));
+      } else args.push(safeText(v, def.key === "notes" ? 500 : 200));
+    }
+    if (cmd.id === "check") {
+      if (safeText(values.project, 80)) args.push("--project", safeText(values.project, 80));
+      if (safeText(values.notes, 500)) args.push("--notes", safeText(values.notes, 500));
+    }
+    if (cmd.id === "upload") {
+      if (safeText(values.project, 80)) args.push("--project", safeText(values.project, 80));
+      if (safeText(values.ci, 10)) args.push("--ci", safeText(values.ci, 10));
+      if (safeText(values.notes, 500)) args.push("--notes", safeText(values.notes, 500));
+    }
+    return args;
+  }
+  function commandCwd(cmd, worldId) {
+    if (cmd.cwd === "root") return root;
+    return path.join(stageRoot, safeId(worldId) ? worldId : "_console");
+  }
+
+  const processSessions = new Map();
+  function processSnapshot(id) {
+    const s = processSessions.get(id);
+    if (!s) return null;
+    return { id: s.id, kind: s.kind, lines: s.lines.slice(-40), url: s.url, done: s.done, ok: s.ok, startedAt: s.startedAt };
+  }
+  function startProcessSession(kind, args, cwd, envExtra = {}) {
+    for (const [id, s] of processSessions) if (Date.now() - s.startedAt > 60 * 60 * 1000) processSessions.delete(id);
+    const id = crypto.randomUUID();
+    const cli = cliExec(args);
+    const child = spawn(cli.command, cli.args, { cwd, env: { ...process.env, BOXPLAY_NO_OPEN: "1", ...envExtra }, stdio: ["ignore", "pipe", "pipe"] });
+    const s = { id, kind, child, lines: [], url: "", done: false, ok: false, startedAt: Date.now() };
+    processSessions.set(id, s);
+    const scan = (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) {
+        s.lines.push(clean(line, 500));
+        if (!s.url) {
+          const url = line.match(/https?:\/\/[^\s，,]+/);
+          if (url) s.url = url[0].replace(/[.。]+$/, "");
+        }
+      }
+    };
+    child.stdout.on("data", scan);
+    child.stderr.on("data", scan);
+    child.on("error", (e) => { s.lines.push("启动失败：" + (e && e.message || e)); s.done = true; });
+    child.on("close", (code) => { s.done = true; s.ok = code === 0; s.lines.push(s.ok ? "命令结束（成功）" : `命令退出（${code}）`); });
+    return { id, kind, url: s.url };
+  }
+  function stopProcessSession(id) {
+    const s = processSessions.get(id);
+    if (!s) return false;
+    try { s.child.kill("SIGTERM"); } catch { /* 已退出 */ }
+    s.done = true;
+    return true;
+  }
+
+  async function runCommand({ command, values = {}, worldId = "" } = {}) {
+    const cmd = COMMAND_CATALOG.find((c) => c.id === command);
+    if (!cmd) throw new Error("未知 BoxPlay 命令：" + command);
+    if (cmd.id === "status") return status();
+    if (cmd.id === "logout") return logout();
+    if (cmd.id === "login") return startLogin({ site: safeText(values.site, 300) });
+    if (cmd.id === "link") {
+      const workId = safeText(values.workId, 80);
+      if (!safeId(worldId) || !/^[a-f0-9-]{36}$/i.test(workId)) throw new Error("世界 ID 或作品 ID 不合法");
+      const built = await buildProject({ id: worldId });
+      const r = await linkWork(built.projectDir, workId);
+      if (r.code === 0) {
+        const fresh = readWorld(worldId) || {};
+        fresh.meta = fresh.meta || {};
+        fresh.meta.boxplayWorkId = workId;
+        writeWorld(worldId, fresh);
+      }
+      return r;
+    }
+    let cwd = commandCwd(cmd, worldId);
+    if (cmd.cwd === "project") {
+      if (!safeId(worldId)) throw new Error("这个命令需要一个本地世界");
+      const built = await buildProject({ id: worldId });
+      cwd = built.projectDir;
+    }
+    if (cmd.id === "cover") {
+      const r = await generateCover(cwd, { title: values.title || clean(readWorld(worldId)?.meta?.displayName || "", 80), description: values.description });
+      return { ...r, coverUrl: fs.existsSync(path.join(cwd, "dist", "cover.webp")) ? `/boxplay/preview/${worldId}/cover.webp` : "" };
+    }
+    const args = commandArgs(cmd, values);
+    if (cmd.long) return startProcessSession(cmd.id, args, cwd);
+    return runCli(args, cwd, { label: "boxplay " + cmd.path, timeout: cmd.id === "setup" ? 5 * 60 * 1000 : 4 * 60 * 1000 });
+  }
+
+  function importBoxProjectFile({ name, bytes, values = {} }) {
+    const base = path.basename(String(name || "upload.boxproject"));
+    if (!/\.boxproject$/i.test(base) || base.length > 200) throw new Error("只接受 .boxproject 文件");
+    const importDir = path.join(stageRoot, "imports");
+    fs.mkdirSync(importDir, { recursive: true });
+    const file = path.join(importDir, base.replace(/[^\w.\-()[\]\u4e00-\u9fa5]/g, "_"));
+    fs.writeFileSync(file, Buffer.from(bytes));
+    const out = path.join(importDir, path.basename(file, ".boxproject") + "-" + stamp());
+    const args = ["import", file, "--out", out];
+    if (values.listMaps) args.push("--list-maps");
+    if (Array.isArray(values.maps)) for (const m of values.maps.slice(0, 12)) if (/^[\w-]{1,64}$/.test(String(m))) args.push("--map", String(m));
+    if (safeText(values.entryMap, 64)) args.push("--entry-map", safeText(values.entryMap, 64));
+    if (safeText(values.blockSchema, 20)) args.push("--block-schema", safeText(values.blockSchema, 20));
+    if (values.allowMissingTerrain) args.push("--allow-missing-terrain");
+    if (safeText(values.site, 300)) args.push("--site", safeText(values.site, 300));
+    const r = runCli(args, root, { label: "boxplay import", timeout: 10 * 60 * 1000 });
+    return { result: r, outDir: out, files: walk(out).slice(0, 500).map((f) => f.rel) };
+  }
+
   return {
     stageRoot, exportRoot, buildProject, checkProject, uploadProject, status, exportZip, exportBundle,
     startLogin, loginSnapshot, cancelLogin, logout, linkWork, generateCover,
+    commandCatalog, runCommand, processSnapshot, stopProcessSession, importBoxProjectFile,
     cliInfo: () => cliExec([]),
     readWorkId(projectDir) {
       try { return clean(JSON.parse(fs.readFileSync(path.join(projectDir, "boxplay.json"), "utf8")).workId, 80); }
