@@ -30,6 +30,7 @@ import { createModeration } from "./server/moderate.mjs";
 import { createRealtime } from "./server/realtime.mjs";
 import { createSql } from "./server/sql.mjs";
 import { blockColors, renderCover } from "./server/covers.mjs";
+import { createBoxPlay } from "./server/boxplay.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PKG_VERSION = (() => {
@@ -408,9 +409,102 @@ function worldMeta(id, st) {
     shape: Array.isArray(w && w.shape) ? w.shape.join("×") : null,
     shapeArr: Array.isArray(w && w.shape) ? w.shape : null,
     created: meta.created || null,
+    boxplayWorkId: meta.boxplayWorkId || "",
   };
   worldMetaCache.set(id, rec);
   return rec;
+}
+
+const boxplay = createBoxPlay({
+  root: __dirname,
+  dataRoot: DATA_ROOT,
+  worldPath,
+  readWorld,
+  assetDirs: [ASSETS, ASSETS_IN_TREE],
+});
+
+async function boxplayBody(req, limit = 1024 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error("请求体过大");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString("utf8") || "{}");
+}
+function cliFault(step, r) {
+  const msg = String(r.stderr || r.stdout || "").trim().split("\n").filter(Boolean).slice(-4).join(" ").slice(0, 1200);
+  return new Error(`${step} 失败${msg ? "：" + msg : `（退出码 ${r.code}）`}`);
+}
+async function handleBoxPlayApi(req, res, url, parts) {
+  if (!isLoopback(req.socket && req.socket.remoteAddress)) return json(res, 403, { error: "BoxPlay 发布只对本机开放" });
+  if (req.method === "GET" && parts[2] === "status") {
+    const r = await boxplay.status();
+    return json(res, 200, { ok: r.code === 0, result: r.result, error: r.code === 0 ? "" : String(r.stderr || "").slice(0, 2000) });
+  }
+  if (req.method === "GET" && parts[2] === "download") {
+    const name = path.basename(String(parts[3] || ""));
+    if (!/^boxplay-[A-Za-z0-9_-]+-\d+\.zip$/.test(name)) return json(res, 400, { error: "bad file" });
+    const file = path.join(boxplay.exportRoot, name);
+    if (!file.startsWith(boxplay.exportRoot + path.sep) || !fs.existsSync(file)) return json(res, 404, { error: "not found" });
+    res.writeHead(200, { "Content-Type": "application/zip", "Content-Length": fs.statSync(file).size, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" });
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (req.method !== "POST" || !safeId(parts[2])) return json(res, 404, { error: "not found" });
+  const origin = String(req.headers.origin || "");
+  const host = String(req.headers.host || "");
+  if (origin && host && origin !== "http://" + host && origin !== "https://" + host) {
+    return json(res, 403, { error: "跨站请求不能触发 BoxPlay 发布" });
+  }
+  let body;
+  try { body = await boxplayBody(req); }
+  catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+  const id = parts[2];
+  const action = parts[3] || "upload";
+  const world = readWorld(id);
+  if (!world) return json(res, 404, { error: "世界不存在" });
+  const meta = world.meta || {};
+  const options = {
+    id,
+    title: body.title,
+    description: body.description,
+    notes: body.notes,
+    workId: body.workId || meta.boxplayWorkId,
+    publish: !!body.publish,
+  };
+  try {
+    const built = await boxplay.buildProject(options);
+    if (action === "export") {
+      const zip = boxplay.exportZip({ projectDir: built.projectDir, id, title: built.title });
+      return json(res, 200, {
+        ok: true, url: "/api/boxplay/download/" + zip.name, name: zip.name.replace(/^boxplay-/i, "BoxPlay-"),
+        bytes: zip.bytes, files: zip.files, title: built.title, workId: built.workId,
+      });
+    }
+    if (action !== "upload") return json(res, 404, { error: "not found" });
+    const check = await boxplay.checkProject(built.projectDir, options.notes);
+    if (check.code !== 0) return json(res, 400, { ok: false, step: "check", error: cliFault("检查网页项目", check).message, check: check.result, stderr: String(check.stderr || "").slice(0, 4000) });
+    const upload = await boxplay.uploadProject(built.projectDir, options);
+    if (upload.code !== 0) return json(res, 400, { ok: false, step: "upload", error: cliFault("上传网页项目", upload).message, result: upload.result, stderr: String(upload.stderr || "").slice(0, 4000) });
+    const workId = boxplay.readWorkId(built.projectDir) || (upload.result && (upload.result.workId || upload.result.projectId)) || built.workId;
+    if (workId && meta.boxplayWorkId !== workId) {
+      const fresh = readWorld(id) || world;
+      fresh.meta = fresh.meta || {};
+      fresh.meta.boxplayWorkId = workId;
+      writeWorld(id, fresh);
+      worldMetaCache.delete(id);
+    }
+    return json(res, 200, {
+      ok: true, workId, title: built.title, firstUpload: !built.workId,
+      published: !!(upload.result && upload.result.published),
+      playUrl: (upload.result && upload.result.playUrl) || "",
+      approvalUrl: (upload.result && (upload.result.approvalUrl || upload.result.reviewUrl || upload.result.manageUrl)) || "",
+      result: upload.result, check: check.result,
+    });
+  } catch (e) {
+    return json(res, 500, { ok: false, error: String(e && e.message || e) });
+  }
 }
 function listWorlds() {
   if (!fs.existsSync(WORLDS)) return [];
@@ -780,6 +874,13 @@ const server = http.createServer((req, res) => {
     const parts = pathname.split("/").filter(Boolean); // ['api', ...]
     if (req.method === "GET" && parts[1] === "worlds") return json(res, 200, { worlds: listWorlds() });
     if (req.method === "GET" && parts[1] === "stats") return json(res, 200, apiStats());
+    if (parts[1] === "boxplay") {
+      handleBoxPlayApi(req, res, url, parts).catch((e) => {
+        console.error("boxplay:", (e && e.stack) || e);
+        if (!res.writableEnded) json(res, 500, { ok: false, error: "BoxPlay 接口出错：" + String(e && e.message || e) });
+      });
+      return;
+    }
     // 身份指纹：启动器靠它判断端口上跑的是不是「我们自己的」上一个实例，
     // 是才可以杀；不认识的一律不动，避免误杀用户别的开发服务。
     if (req.method === "GET" && parts[1] === "whoami") {

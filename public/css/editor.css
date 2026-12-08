@@ -337,6 +337,16 @@ button.sb-btn.active{color:#fff;border-color:var(--primary);background:var(--pri
 .modal-actions button{padding:8px 18px;border-radius:8px;font-size:13px;background:var(--grey2);color:#fff}
 .modal-actions button.primary{background:var(--primary)}
 .modal-actions button.primary:hover{background:var(--primary-hover)}
+.bp-dialog{width:min(460px,94vw)}
+.bp-dialog label{display:block;margin:10px 0;font-size:12px;color:var(--font-white-minor)}
+.bp-dialog input[type=text],.bp-dialog input:not([type]),.bp-dialog textarea{width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid var(--grey2);border-radius:8px;background:rgba(0,0,0,.32);color:#fff;font-size:13px;font-family:inherit}
+.bp-dialog textarea{min-height:70px;resize:vertical}
+.bp-dialog .bp-check{display:flex;align-items:center;gap:8px;color:var(--font-white-main)}
+.bp-dialog .bp-check input{width:auto;margin:0}
+.bp-hint{font-size:12px;line-height:1.7;color:var(--font-white-minor);margin:0 0 4px}
+.bp-status{font-size:12px;line-height:1.6;color:var(--font-white-minor);padding:8px 10px;border:1px solid var(--grey2);border-radius:8px;background:rgba(0,0,0,.22);word-break:break-all}
+.bp-result{margin-top:10px;font-size:12px;line-height:1.8;color:var(--font-white-main)}
+.bp-result a{color:var(--primary)}
 
 /* script drawer */
 .drawer{position:absolute;left:14px;right:314px;bottom:14px;height:0;background:rgba(18,18,18,.97);border:1px solid var(--grey2);border-radius:12px;z-index:25;overflow:hidden;transition:height .25s ease;display:flex;flex-direction:column}

@@ -165,6 +165,8 @@ function row(w) {
       <button class="ib" data-act="dup" title="复制为新世界">⧉</button>
       <button class="ib" data-act="ren" title="重命名">✎</button>
       <button class="ib" data-act="exp" title="导出官方 .zip 项目包">↓</button>
+      <button class="ib" data-act="bpx" title="导出 BoxPlay 网页项目">↓B</button>
+      <button class="ib" data-act="bp" title="发布到 BoxPlay">BP</button>
       <button class="ib del" data-act="del" title="删除">✕</button>
     </div></td>
   </tr>`;
@@ -183,6 +185,8 @@ function card(w) {
         <button class="wb-btn" style="height:24px" data-act="pub">发布</button>
         <button class="wb-btn" style="height:24px" data-act="dup">复制</button>
         <button class="wb-btn" style="height:24px" data-act="exp">导出</button>
+        <button class="wb-btn" style="height:24px" data-act="bpx" title="导出 BoxPlay 网页项目">导出 BP</button>
+        <button class="wb-btn" style="height:24px" data-act="bp" title="发布到 BoxPlay">发布 BP</button>
         <button class="wb-btn" style="height:24px" data-act="del">删除</button>
       </div>
     </div></div>`;
@@ -234,6 +238,19 @@ async function act(action, id) {
     // 发布要登录、要填标题简介；这些都在 pubs.js 里，工作台不重复实现一份
     const { openPublishDialog } = await import("/js/pubs.js");
     return openPublishDialog({ id, name: w.name || id, shape: w.shapeArr });
+  }
+  if (action === "bpx") {
+    const { exportProject } = await import("/js/boxplay.js");
+    tip("正在生成 BoxPlay 网页项目…", 0);
+    try {
+      const r = await exportProject({ worldId: id, title: w.name || id });
+      tip(`已导出 ${(r.bytes / 1048576).toFixed(1)} MB`);
+    } catch (e) { tip("导出失败：" + (e.message || e), 3600); }
+    return;
+  }
+  if (action === "bp") {
+    const { openBoxPlayDialog } = await import("/js/boxplay.js");
+    return openBoxPlayDialog({ worldId: id, name: w.name || id, workId: w.boxplayWorkId || "" });
   }
   if (action === "ren") {
     const name = prompt("新的项目名称", w.name || id);

@@ -1,0 +1,143 @@
+// BoxPlay 网页项目导出/发布的真链路回归：构建 → CLI check → ZIP → 编辑器入口 → 静态游玩。
+// 不调用 upload：那会把测试作品发到账号，必须由用户在编辑器里明确点击。
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createBoxPlay } from "../server/boxplay.mjs";
+import { freePort, launchChrome, Session } from "./cdp.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ok = (name, cond, extra = "") => {
+  console.log((cond ? "PASS  " : "FAIL  ") + name + (extra ? "  " + extra : ""));
+  if (!cond) process.exitCode = 1;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "ly-boxplay-"));
+const WORLD_ID = "bptest0001";
+const WORLDS = path.join(temp, "worlds");
+fs.mkdirSync(WORLDS, { recursive: true });
+const payload = {
+  formatVersion: 1, shape: [16, 16, 16], dir: [1, 1, 1],
+  indices: [], data: [], rot: [],
+  meta: { name: "BoxPlay 测试图", displayName: "BoxPlay 测试图", scripts: [], entities: [] },
+};
+fs.writeFileSync(path.join(WORLDS, WORLD_ID + ".json.gz"), zlib.gzipSync(Buffer.from(JSON.stringify(payload))));
+
+const worldPath = (id) => path.join(WORLDS, id + ".json.gz");
+const readWorld = (id) => JSON.parse(zlib.gunzipSync(fs.readFileSync(worldPath(id))).toString("utf8"));
+const boxplay = createBoxPlay({
+  root: ROOT, dataRoot: temp, worldPath, readWorld,
+  assetDirs: [path.join(temp, "assets")],
+});
+
+const built = await boxplay.buildProject({ id: WORLD_ID, title: "BoxPlay 测试图", description: "真链路回归" });
+const cfg = JSON.parse(fs.readFileSync(path.join(built.projectDir, "boxplay.json"), "utf8"));
+ok("生成的是 BoxPlay 静态网页项目", cfg.schemaVersion === 1 && cfg.outputDir === "dist" && cfg.entry === "index.html");
+ok("世界数据按 CLI 允许的格式写入", fs.existsSync(path.join(built.buildDir, "world.json")) && !fs.existsSync(path.join(built.buildDir, "world.json.gz")));
+ok("运行时入口指向未压缩的世界文件", /world\.json["']/.test(fs.readFileSync(path.join(built.buildDir, "js", "play.js"), "utf8")));
+
+const check = await boxplay.checkProject(built.projectDir, "回归测试");
+ok("boxplay check 通过", check.code === 0, String(check.stderr || "").slice(-300));
+const diagnostic = check.result && check.result.diagnostics || [];
+ok("除封面外没有检查警告", diagnostic.every((d) => d.code === "COVER_MISSING"), diagnostic.map((d) => d.code).join(","));
+const zip = boxplay.exportZip({ projectDir: built.projectDir, id: WORLD_ID, title: built.title });
+const zipBytes = fs.readFileSync(zip.file);
+ok("导出 ZIP 可下载且含工程配置", zipBytes.subarray(0, 2).toString() === "PK" && zip.bytes > 100000, zip.bytes + " bytes");
+
+const port = await freePort(5260);
+const server = spawn(process.execPath, [path.join(ROOT, "server.js")], {
+  cwd: ROOT, env: { ...process.env, DATA_DIR: temp, LAOYOU_NO_UPDATE: "1", PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"],
+});
+const BASE = "http://127.0.0.1:" + port;
+for (let i = 0; i < 100 && !(await fetch(BASE + "/api/whoami").then((r) => r.ok).catch(() => false)); i++) await sleep(100);
+
+const exportRes = await fetch(BASE + `/api/boxplay/${WORLD_ID}/export`, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ title: "BoxPlay 测试图", description: "真链路回归" }),
+});
+const exportJson = await exportRes.json();
+ok("编辑器导出接口返回下载链接", exportRes.ok && exportJson.ok && /^\/api\/boxplay\/download\//.test(exportJson.url), JSON.stringify(exportJson).slice(0, 180));
+if (exportJson.url) {
+  const dl = await fetch(BASE + exportJson.url);
+  const buf = Buffer.from(await dl.arrayBuffer());
+  ok("下载到的是完整 ZIP", dl.ok && buf.subarray(0, 2).toString() === "PK" && buf.length > 100000);
+}
+
+const status = await fetch(BASE + "/api/boxplay/status").then((r) => r.json());
+ok("本机 CLI 状态可查询", typeof status.ok === "boolean", JSON.stringify(status).slice(0, 160));
+
+// 真上传会写到账号，测试只能用假 CLI 验证"按钮 → 服务端 → 回写 workId"这条链路。
+const stubBin = path.join(temp, "bin");
+fs.mkdirSync(stubBin, { recursive: true });
+const stubCli = path.join(stubBin, "boxplay");
+fs.writeFileSync(stubCli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const cmd = process.argv[2];
+if (cmd === 'status') { console.log(JSON.stringify({ authenticated: true, cli: 'stub' })); process.exit(0); }
+if (cmd === 'check') { console.log(JSON.stringify({ ok: true, diagnostics: [] })); process.exit(0); }
+if (cmd === 'upload') {
+  const cfg = JSON.parse(fs.readFileSync('boxplay.json', 'utf8'));
+  cfg.workId = 'stub-work-123';
+  fs.writeFileSync('boxplay.json', JSON.stringify(cfg, null, 2));
+  console.log(JSON.stringify({ workId: 'stub-work-123', published: false, approvalUrl: 'https://example.invalid/approval' }));
+  process.exit(0);
+}
+process.exit(1);
+`);
+fs.chmodSync(stubCli, 0o755);
+const stubPort = await freePort(5660);
+const stubServer = spawn(process.execPath, [path.join(ROOT, "server.js")], {
+  cwd: ROOT,
+  env: { ...process.env, DATA_DIR: temp, LAOYOU_NO_UPDATE: "1", PORT: String(stubPort), PATH: stubBin + path.delimiter + (process.env.PATH || "") },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+const STUB = "http://127.0.0.1:" + stubPort;
+for (let i = 0; i < 100 && !(await fetch(STUB + "/api/whoami").then((r) => r.ok).catch(() => false)); i++) await sleep(100);
+const uploadRes = await fetch(STUB + `/api/boxplay/${WORLD_ID}/upload`, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ title: "BoxPlay 测试图", description: "真链路回归", notes: "测试上传" }),
+});
+const uploadJson = await uploadRes.json();
+ok("发布接口走通 CLI 并返回作品 ID", uploadRes.ok && uploadJson.ok && uploadJson.workId === "stub-work-123", JSON.stringify(uploadJson).slice(0, 200));
+ok("发布后把作品 ID 回写世界存档", readWorld(WORLD_ID).meta.boxplayWorkId === "stub-work-123");
+stubServer.kill("SIGTERM");
+
+const { port: cdpPort } = await launchChrome({});
+const s = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760 });
+await s.goto(BASE + "/edit/" + WORLD_ID, { settleMs: 2500 });
+for (let i = 0; i < 60 && !(await s.evaluate(`!!window.__editor`)); i++) await sleep(500);
+ok("编辑器加载了 BoxPlay 发布按钮", await s.evaluate(`!!document.getElementById("btnBoxPlay")`));
+ok("文件菜单里有导出与发布入口", await s.evaluate(`document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
+const dialogOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayDialog({ worldId: '${WORLD_ID}', name: 'BoxPlay 测试图' }); return !!document.querySelector('.bp-dialog'); })()`);
+ok("发布对话框能打开", dialogOk === true);
+
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".gltf": "model/gltf+json", ".mp3": "audio/mpeg" };
+const staticServer = http.createServer((req, res) => {
+  const u = decodeURIComponent((req.url || "/").split("?")[0]);
+  const abs = path.join(built.buildDir, u === "/" ? "index.html" : u.slice(1));
+  if (!abs.startsWith(built.buildDir + path.sep)) { res.writeHead(400); return res.end("bad path"); }
+  let body;
+  try { body = fs.readFileSync(abs); } catch { res.writeHead(404); return res.end("not found"); }
+  res.writeHead(200, { "content-type": mime[path.extname(abs)] || "application/octet-stream" });
+  res.end(body);
+});
+await new Promise((r) => staticServer.listen(0, "127.0.0.1", r));
+const staticUrl = "http://127.0.0.1:" + staticServer.address().port + "/";
+const p = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760 });
+await p.goto(staticUrl, { settleMs: 2500 });
+for (let i = 0; i < 60 && !(await p.evaluate(`!!window.__play`)); i++) await sleep(500);
+ok("导出的网页项目在浏览器里完成启动", await p.evaluate(`!!window.__play`));
+await p.click("#bootStart");
+await sleep(2500);
+const played = await p.evaluate(`({ tick: window.__play.tick(), running: window.__play.running() })`);
+ok("导出的网页项目能进入运行态并推进 tick", played && played.running && played.tick > 0, JSON.stringify(played));
+
+try { await s.send("Target.closeTarget", { targetId: s.targetId }); } catch {}
+try { await p.send("Target.closeTarget", { targetId: p.targetId }); } catch {}
+staticServer.close();
+server.kill("SIGTERM");
+fs.rmSync(temp, { recursive: true, force: true });

@@ -1035,6 +1035,13 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
    ["新建世界", () => window.__openSizeModal && window.__openSizeModal()], ["保存 (Ctrl+S)", save],
    ["导入项目包 (.zip / .boxproject)", () => pickFile(".zip,.boxproject", async (f) => { await importProject(f); })],
    ["导出项目包 (.zip) 全部内容", () => io.exportProjectZip({ world: liveWorld(), state }).then((r) => toast(`已导出 ${r.entries} 个文件 · ${(r.bytes / 1048576).toFixed(1)} MB`))],
+   ["导出 BoxPlay 网页项目 (.zip)", async () => {
+     if (state.dirty) await save();
+     const { exportProject } = await import("./boxplay.js");
+     const r = await exportProject({ worldId: window.__editor.worldId, title: state.meta.displayName || state.meta.name, description: state.meta.description });
+     toast(`已导出 BoxPlay 网页项目 · ${(r.bytes / 1048576).toFixed(1)} MB`);
+   }],
+   ["发布到 BoxPlay…", () => publishBoxPlay().catch((e) => toast("发布失败：" + (e.message || e), true))],
    ["生成地形…（只换方块）", () => window.__openTerrainModal && window.__openTerrainModal()],
    ["导入 .gz 地图", () => pickFile(".gz,.json", async (f) => replace(await io.importGz(f, atlas)))],
    ["导入 .vox", () => pickFile(".vox", async (f) => replace(await io.importVox(f, atlas)))], ["导出 .gz", () => io.exportGz(liveWorld(), { ...state.meta, terrain: state.terrain })],
@@ -1070,6 +1077,23 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
     openPublishDialog({ id: window.__editor.worldId, name: state.meta.name || window.__editor.worldId, shape: [x, y, z] });
   }
   if (bs) { bs.onclick = () => publishHere().catch((e) => toast("发布失败：" + (e.message || e), true)); }
+
+  async function publishBoxPlay() {
+    if (window.__game && window.__game.running && stopPlay) stopPlay();
+    if (state.dirty) await save();
+    const { openBoxPlayDialog } = await import("./boxplay.js");
+    const dialog = openBoxPlayDialog({
+      worldId: window.__editor.worldId,
+      name: state.meta.displayName || state.meta.name || window.__editor.worldId,
+      workId: state.meta.boxplayWorkId || "",
+    });
+    dialog.addEventListener("boxplay-published", (e) => {
+      if (e.detail && e.detail.workId) state.meta.boxplayWorkId = e.detail.workId;
+    });
+  }
+  const bb = $("btnBoxPlay");
+  if (bb) bb.onclick = () => publishBoxPlay().catch((e) => toast("发布失败：" + (e.message || e), true));
+
   const shareItem = document.createElement("button");
   shareItem.className = "witem"; shareItem.style.textAlign = "left"; shareItem.innerHTML = "<b>发布到社区…</b>";
   shareItem.onclick = () => { fileMenu.classList.remove("show"); publishHere().catch((e) => toast("发布失败：" + (e.message || e), true)); };

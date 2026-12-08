@@ -68,6 +68,7 @@ npm run test:vox                 # test/vox.test.mjs · .vox 导入导出
 npm run test:voxel-worker        # test/voxel-worker.test.mjs · Worker 零拷贝解码（裸 Node VM）
 npm run test:pkg                 # test/packaging.mjs · 项目包导出/回环导入
 npm run test:play-bundle         # test/play-bundle.test.mjs · 把 play/ 产物真跑一遍
+npm run test:boxplay             # test/boxplay-export.test.mjs · BoxPlay 导出/CLI check/静态项目真浏览器游玩（上传用假 CLI）
 npm run check:dist               # 分发内容审计（授权、凭据、必需文件）</code></pre></div>
 <p>每条套件跑完会自己打印 <code>N passed, M failed</code>。<b>这里不抄这些数字</b>： 抄过一次，之后每次加断言都要记得回来改文档，改漏一次就是一个假数—— 而&quot;测试有多少条&quot;本来就该由测试自己回答。</p>
 <p><code>test/runtime_parity.mjs</code>（<code>npm test</code>）与 <code>test/e2e.mjs</code> 需要 <code>playwright-core</code> + 一个 Chromium， 本机没装时它们打印 SKIP 并退出 0——<b>别把 SKIP 当成通过</b>。</p>

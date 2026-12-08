@@ -133,3 +133,25 @@ atlas.load("./data") → new VoxelRenderer(canvas, atlas) → 材质接上图集
 `test/play.mjs` 里那个静态服务器会把 `/dao3play/` 前缀剥掉再落盘——
 这是刻意的：产物必须在**它真实的部署形态**下被测，
 否则"本地全绿、上线白屏"这类问题根本测不出来。
+
+## BoxPlay 网页项目：同一个运行时，换一种交付格式
+
+BoxPlay CLI 认的是“工程根 `boxplay.json` + 静态 `dist/`”，不是 `.boxproject`。
+导出器直接复用体验版那套已经过真浏览器验证的运行时，只做三类必要改写：
+
+- `world.json.gz` 解压成 `world.json`（CLI 的静态产物不接受 `.gz`），
+  并把 `play.js` 的 `WORLD_URL` 常量一起改写；运行时本来就按首字节判断是否需要解压，
+  所以这个改动只换格式、不换解析路径。
+- 去掉 Pages 专用的 `.nojekyll`、README 和所有 CLI 不认的资产格式；
+  世界自己的模型、音频、图片按相对路径落进 `dist/assets/`，音频索引同步更新。
+- 写出 `boxplay.json`（`schemaVersion: 1`、`outputDir: dist`、`entry: index.html`）
+  和最小 `package.json`，让导出的目录本身就能被 `boxplay check/upload` 识别。
+
+编辑器顶栏、文件菜单与工作台都有入口。**上传必须由用户点击**：服务端只接受本机 POST，
+拒绝跨站 Origin，调用的是这台机器上已登录的 `boxplay upload`；
+首次上传只建私有作品，勾选“发布更新”且已有 `workId` 时才加 `--publish`，
+作品 ID 回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路，
+绝不把测试作品发到账号。
+
+`npm run test:boxplay` 的 15 项断言覆盖构建、CLI 检查、ZIP 下载、编辑器入口、
+假 CLI 发布回写，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。

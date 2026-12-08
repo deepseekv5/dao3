@@ -8,6 +8,19 @@
 
 ---
 
+## [4.2.11] - 2026-12-08
+
+### 导出 BoxPlay 网页项目，并从编辑器直接发布
+
+- 当前世界可以导出成 BoxPlay CLI 认得的静态网页工程：根目录 `boxplay.json` + `dist/`，体素、实体、脚本与元数据写成 `dist/world.json`，模型、音频、贴图按相对路径落盘；
+- 导出前会按 CLI 的真实约束裁剪 Pages 专用文件、`.gz` 与 unsupported 资产，并把运行时入口从 `world.json.gz` 切到 `world.json`；真实赛道图 `boxplay check` 通过，89 个文件 / 5.2 MB，仅缺封面警告；
+- 编辑器顶栏、文件菜单与工作台都加了“发布到 BoxPlay / 导出 BoxPlay 网页项目”：上传走本机已登录的 BoxPlay CLI，首次上传只建私有作品，已有作品可勾选发布更新，返回的 `workId` 会回写到世界存档；
+- 不会代登录、不会碰他人的 Creator 内容；上传只由用户点击触发，服务端限定本机并拒绝跨站 POST；
+- 命令行可用 `npm run export:boxplay -- --world <id> --out <zip>`，可选 `--upload --publish --notes`；
+- 新增 `npm run test:boxplay` 15 项：构建 → CLI check → ZIP → 编辑器入口 → 假 CLI 发布回写 → 静态产物真浏览器进入运行态并推进 tick；真上传不在测试里执行。
+
+---
+
 ## [4.2.10] - 2026-12-05
 
 ### 修复自然天空变灰黑
