@@ -91,9 +91,10 @@ npm run test:play          # 更深的一轮：桌面 + 手机 + CDN 解压（�
 <h2 id="boxplay-网页项目同一个运行时换一种交付格式">BoxPlay 网页项目：同一个运行时，换一种交付格式</h2>
 <p>BoxPlay CLI 认的是“工程根 <code>boxplay.json</code> + 静态 <code>dist/</code>”，不是 <code>.boxproject</code>。 导出器直接复用体验版那套已经过真浏览器验证的运行时，只做三类必要改写：</p>
 <ul class="lv-0"><li><code>world.json.gz</code> 解压成 <code>world.json</code>（CLI 的静态产物不接受 <code>.gz</code>）， 并把 <code>play.js</code> 的 <code>WORLD_URL</code> 常量一起改写；运行时本来就按首字节判断是否需要解压， 所以这个改动只换格式、不换解析路径。</li><li>去掉 Pages 专用的 <code>.nojekyll</code>、README 和所有 CLI 不认的资产格式； 世界自己的模型、音频、图片按相对路径落进 <code>dist/assets/</code>，音频索引同步更新。</li><li>写出 <code>boxplay.json</code>（<code>schemaVersion: 1</code>、<code>outputDir: dist</code>、<code>entry: index.html</code>） 和最小 <code>package.json</code>，让导出的目录本身就能被 <code>boxplay check/upload</code> 识别。</li></ul>
-<p>编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 <code>vendor/boxplay-cli/</code>， 默认不需要用户另外安装；<code>LAOYOU_BOXPLAY_SYSTEM_CLI=1</code> 可强制改用 PATH 里的 CLI。 <b>上传必须由用户点击</b>：服务端只接受本机 POST，拒绝跨站 Origin； 首次上传只建私有作品，勾选“发布更新”且已有 <code>workId</code> 时才加 <code>--publish</code>， 作品 ID 与发布历史回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路， 绝不把测试作品发到账号。</p>
+<p>四张官方图逐张用真实 CLI 检查过。武器试验场与哈哈小镇的 glTF 总量超过 48 MiB 预算， 导出器会自动切到 <code>.bin + .json</code> 紧凑模型格式：只复制世界引用的资产，网页运行时用官方 模型解码器还原几何。命令行 <code>--compact</code> 可以手动强制这一模式。</p>
+<p>编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 <code>vendor/boxplay-cli/</code>， 默认不需要用户另外安装；<code>LAOYOU_BOXPLAY_SYSTEM_CLI=1</code> 可强制改用 PATH 里的 CLI。 账号面板走 CLI 的设备码授权：显示验证码和授权页、轮询完成状态、支持取消、登出与关联已有作品； 应用不保存令牌，也不替用户点网页授权。 <b>上传必须由用户点击</b>：服务端只接受本机 POST，拒绝跨站 Origin； 首次上传只建私有作品，勾选“发布更新”且已有 <code>workId</code> 时才加 <code>--publish</code>， 作品 ID 与发布历史回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路， 绝不把测试作品发到账号。</p>
 <p>发布对话框还带“仅检查 / 导出 ZIP / 本地预览 / 解除关联 / 复制命令”。 本地预览直接服务 staging 里的 <code>dist/</code>，不上传也不改世界；解除关联只删本机绑定， 不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP 也能从文件菜单重新导入编辑器。</p>
-<p><code>npm run test:boxplay</code> 的 21 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、 本地预览、批量导出、编辑器入口、假 CLI 发布回写与解除关联，以及导出后的静态项目 在真浏览器里进入运行态并推进 tick。</p>
+<p><code>npm run test:boxplay</code> 的 30 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、 紧凑模型解码、本地预览、批量导出、编辑器入口、账号登录/登出/关联/封面、 假 CLI 发布回写与解除关联，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。</p>
     <nav class="pager"><a href="packaging.html"><small>上一篇</small><b>便携包与发布</b></a><a class="next" href="dependencies.html"><small>下一篇</small><b>依赖清单</b></a></nav>
   </article>
 </main>

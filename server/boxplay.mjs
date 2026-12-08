@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -171,23 +172,64 @@ export function createBoxPlay({
   }
 
   const unsupportedAsset = /\.(vox|vb|part|lut|fbx|obj|blend|zip|gz)$/i;
-  function copyWorldAssets(worldId, buildDir) {
-    const copied = { models: [], audio: [], picture: [], lut: [], part: [], misc: [] };
+  const MODEL_BUDGET = 48 * 1024 * 1024;
+  const baseName = (v) => path.basename(String(v || "")).replace(/\.[^.]+$/, "");
+
+  function referencedAssets(meta) {
+    const models = new Set((meta.meshNames || []).map(baseName));
+    for (const e of meta.entities || []) {
+      for (const k of ["mesh", "meshName"]) if (e && e[k]) models.add(baseName(e[k]));
+    }
+    const list = (key) => new Set((meta[key] || []).map((v) => path.basename(String(v))));
+    return { models, audio: list("audioNames"), picture: list("pictureNames"), lut: list("lutNames"), part: list("partNames") };
+  }
+
+  function copyWorldAssets(worldId, buildDir, meta, forceCompact = false) {
+    const refs = referencedAssets(meta);
+    const copied = { models: [], audio: [], picture: [], lut: [], part: [], misc: [], compact: false, skipped: 0 };
     const seen = new Set();
+    const modelFiles = new Map();
     for (const base of assetDirs) {
-      const dir = path.join(base, worldId);
-      for (const f of walk(dir)) {
+      for (const f of walk(path.join(base, worldId, "models"))) {
         const rel = f.rel.replace(/\\/g, "/");
-        if (unsupportedAsset.test(rel)) continue;
+        const stem = path.basename(rel).replace(/\.[^.]+$/, "");
+        if (!refs.models.has(stem)) continue;
+        const byName = modelFiles.get(stem) || {};
+        byName[path.extname(rel).toLowerCase()] = f;
+        modelFiles.set(stem, byName);
+      }
+    }
+    let gltfBytes = 0;
+    for (const files of modelFiles.values()) {
+      for (const ext of [".gltf", ".glb"]) if (files[ext]) gltfBytes += fs.statSync(files[ext].abs).size;
+    }
+    copied.compact = forceCompact || gltfBytes > MODEL_BUDGET;
+    const put = (f, kind, file) => {
+      if (!f || seen.has(f.abs)) return;
+      const dst = path.join(buildDir, "assets", kind, file);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(f.abs, dst);
+      copied[kind].push(file);
+      seen.add(f.abs);
+    };
+    for (const [stem, files] of modelFiles) {
+      if (copied.compact) {
+        put(files[".bin"], "models", stem + ".bin");
+        put(files[".json"], "models", stem + ".json");
+        if (!files[".bin"]) for (const ext of [".gltf", ".glb"]) put(files[ext], "models", stem + ext);
+      } else {
+        for (const ext of [".gltf", ".glb"]) put(files[ext], "models", stem + ext);
+      }
+    }
+    for (const base of assetDirs) {
+      for (const f of walk(path.join(base, worldId))) {
+        const rel = f.rel.replace(/\\/g, "/");
+        if (unsupportedAsset.test(rel) || rel.startsWith("models/")) continue;
         const file = path.basename(rel).replace(/[^\w.\-()[\]\u4e00-\u9fa5]/g, "_");
-        if (!file || seen.has(rel)) continue;
         const first = rel.split("/")[0].toLowerCase();
-        const kind = ["models", "audio", "picture", "lut", "part"].includes(first) ? first : "misc";
-        const dst = path.join(buildDir, "assets", kind, file);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.copyFileSync(f.abs, dst);
-        copied[kind].push(file);
-        seen.add(rel);
+        const want = refs[first] && refs[first].has(path.basename(rel));
+        if (!file || !want) { copied.skipped++; continue; }
+        put(f, first, file);
       }
     }
     if (copied.audio.length) {
@@ -200,7 +242,7 @@ export function createBoxPlay({
     return copied;
   }
 
-  async function buildProject({ id, title, description, notes, workId, publish = false } = {}) {
+  async function buildProject({ id, title, description, notes, workId, publish = false, compact = false } = {}) {
     if (!safeId(id)) throw new Error("世界 ID 不合法");
     const source = worldPath(id);
     if (!fs.existsSync(source)) throw new Error("世界不存在");
@@ -237,7 +279,16 @@ export function createBoxPlay({
       const html = fs.readFileSync(index, "utf8").replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(name)} · BoxPlay</title>`);
       fs.writeFileSync(index, html);
     }
-    const assets = copyWorldAssets(id, buildDir);
+    const assets = copyWorldAssets(id, buildDir, meta, compact);
+    const compactMode = assets.compact || !!compact;
+    if (compactMode) {
+      if (!fs.existsSync(playJs) || !fs.readFileSync(playJs, "utf8").includes("box-model.js")) {
+        throw new Error("紧凑模型模式需要最新版网页运行时；请先运行 npm run build:play");
+      }
+      const decoder = path.join(buildDir, "vendor", "box-model-decoder.js");
+      fs.mkdirSync(path.dirname(decoder), { recursive: true });
+      fs.copyFileSync(path.join(root, "public", "vendor", "box-model-decoder.js"), decoder);
+    }
 
     let cfg = {};
     const cfgPath = path.join(projectDir, "boxplay.json");
@@ -293,7 +344,7 @@ export function createBoxPlay({
       "",
     ].join("\n"));
 
-    return { projectDir, buildDir, workId: linkedWork || "", title: name, assets, bytes: fs.statSync(path.join(buildDir, "world.json")).size };
+    return { projectDir, buildDir, workId: linkedWork || "", title: name, assets, compact: compactMode, bytes: fs.statSync(path.join(buildDir, "world.json")).size };
   }
 
   function checkProject(projectDir, notes) {
@@ -314,6 +365,78 @@ export function createBoxPlay({
   async function status() {
     const r = await runCli(["status"], root, { label: "boxplay status", timeout: 30000 });
     return { ...r, cliSource: r.source, cliVersion: r.version || BUILTIN_VERSION, nodeMajor: NODE_MAJOR };
+  }
+
+  const loginSessions = new Map();
+  function loginSnapshot(id) {
+    const s = loginSessions.get(id);
+    if (!s) return null;
+    return { id: s.id, url: s.url, code: s.code, lines: s.lines.slice(-12), done: s.done, ok: s.ok, startedAt: s.startedAt };
+  }
+  function startLogin({ site = "" } = {}) {
+    for (const [id, s] of loginSessions) if (Date.now() - s.startedAt > 30 * 60 * 1000) loginSessions.delete(id);
+    const id = crypto.randomUUID();
+    const args = ["login", ...(site ? ["--site", site] : [])];
+    const cli = cliExec(args);
+    const child = spawn(cli.command, cli.args, {
+      cwd: root, env: { ...process.env, BOXPLAY_NO_OPEN: "1" }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    const session = { id, child, lines: [], url: "", code: "", done: false, ok: false, startedAt: Date.now() };
+    loginSessions.set(id, session);
+    const scan = (chunk) => {
+      const text = String(chunk);
+      for (const line of text.split(/\r?\n/).filter(Boolean)) {
+        session.lines.push(clean(line, 500));
+        if (!session.url) {
+          const url = line.match(/https?:\/\/[^\s，,]+/);
+          if (url) session.url = url[0].replace(/[.。]+$/, "");
+        }
+        if (!session.code) {
+          const code = line.match(/(?:验证码|verification code)[^\d]{0,12}(\d{6})/i);
+          if (code) session.code = code[1];
+        }
+      }
+    };
+    child.stdout.on("data", scan);
+    child.stderr.on("data", scan);
+    child.on("error", (e) => { session.lines.push("启动失败：" + (e && e.message || e)); session.done = true; });
+    child.on("close", (code) => {
+      session.done = true;
+      session.ok = code === 0;
+      session.lines.push(session.ok ? "BoxPlay CLI 已登录。" : `登录进程退出（${code}）`);
+    });
+    return { id, url: session.url, code: session.code };
+  }
+  function cancelLogin(id) {
+    const s = loginSessions.get(id);
+    if (!s) return false;
+    try { s.child.kill("SIGTERM"); } catch { /* 已退出 */ }
+    s.done = true;
+    return true;
+  }
+  function logout() {
+    return runCli(["logout"], root, { label: "boxplay logout", timeout: 60000 });
+  }
+  function linkWork(projectDir, workId) {
+    return runCli(["link", clean(workId, 80)], projectDir, { label: "boxplay link", timeout: 60000 });
+  }
+  async function generateCover(projectDir, { title, description } = {}) {
+    const args = ["cover", clean(title || "BoxPlay 作品", 80), "--out", "dist/cover.webp"];
+    if (clean(description)) args.push("--description", clean(description, 500));
+    const r = await runCli(args, projectDir, { label: "boxplay cover", timeout: 180000 });
+    if (r.code === 0) {
+      const cover = path.join(projectDir, "dist", "cover.webp");
+      if (fs.existsSync(cover)) {
+        const cfgPath = path.join(projectDir, "boxplay.json");
+        try {
+          const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+          cfg.metadata = cfg.metadata || {};
+          cfg.metadata.cover = "cover.webp";
+          fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n");
+        } catch { /* CLI 已生成封面，配置更新失败也要把文件交给用户 */ }
+      }
+    }
+    return r;
   }
 
   function exportZip({ projectDir, id, title }) {
@@ -343,6 +466,7 @@ export function createBoxPlay({
 
   return {
     stageRoot, exportRoot, buildProject, checkProject, uploadProject, status, exportZip, exportBundle,
+    startLogin, loginSnapshot, cancelLogin, logout, linkWork, generateCover,
     cliInfo: () => cliExec([]),
     readWorkId(projectDir) {
       try { return clean(JSON.parse(fs.readFileSync(path.join(projectDir, "boxplay.json"), "utf8")).workId, 80); }

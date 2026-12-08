@@ -1043,6 +1043,7 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
      toast(`已导出 BoxPlay 网页项目 · ${(r.bytes / 1048576).toFixed(1)} MB`);
    }],
    ["发布到 BoxPlay…", () => publishBoxPlay().catch((e) => toast("发布失败：" + (e.message || e), true))],
+   ["BoxPlay 账号…", () => openBoxPlayAccount().catch((e) => toast("账号面板失败：" + (e.message || e), true))],
    ["生成地形…（只换方块）", () => window.__openTerrainModal && window.__openTerrainModal()],
    ["导入 .gz 地图", () => pickFile(".gz,.json", async (f) => replace(await io.importGz(f, atlas)))],
    ["导入 .vox", () => pickFile(".vox", async (f) => replace(await io.importVox(f, atlas)))], ["导出 .gz", () => io.exportGz(liveWorld(), { ...state.meta, terrain: state.terrain })],
@@ -1101,8 +1102,14 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
       delete state.meta.boxplayWorkId;
     });
   }
+  async function openBoxPlayAccount() {
+    const { openBoxPlayAccountDialog } = await import("./boxplay.js");
+    openBoxPlayAccountDialog({ worldId: window.__editor.worldId, name: state.meta.displayName || state.meta.name || "" });
+  }
   const bb = $("btnBoxPlay");
   if (bb) bb.onclick = () => publishBoxPlay().catch((e) => toast("发布失败：" + (e.message || e), true));
+  const ba = $("btnBoxPlayAccount");
+  if (ba) ba.onclick = () => openBoxPlayAccount().catch((e) => toast("账号面板失败：" + (e.message || e), true));
 
   const shareItem = document.createElement("button");
   shareItem.className = "witem"; shareItem.style.textAlign = "left"; shareItem.innerHTML = "<b>发布到社区…</b>";

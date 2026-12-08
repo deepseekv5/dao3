@@ -15,7 +15,7 @@ const arg = (name, fallback = "") => {
 const flag = (name) => process.argv.includes("--" + name);
 const id = arg("world") || arg("id");
 if (!id || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) {
-  console.error("用法：node scripts/export-boxplay.mjs --world <id> [--out <zip|dir>] [--title 标题] [--description 简介] [--notes 说明] [--work-id ID] [--publish] [--upload]");
+  console.error("用法：node scripts/export-boxplay.mjs --world <id> [--out <zip|dir>] [--title 标题] [--description 简介] [--notes 说明] [--work-id ID] [--compact] [--publish] [--upload]");
   process.exit(2);
 }
 
@@ -50,6 +50,7 @@ const built = await boxplay.buildProject({
   notes: arg("notes"),
   workId: arg("work-id"),
   publish: flag("publish"),
+  compact: flag("compact"),
 });
 const check = await boxplay.checkProject(built.projectDir, arg("notes"));
 if (check.code !== 0) {

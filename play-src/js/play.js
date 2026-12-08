@@ -170,6 +170,18 @@ async function boot_() {
   const meta = payload.meta || {};
   const meshNames = meta.meshNames || [];
   const assets = { meshes: {}, audio: {}, audioBase: AUDIO_BASE, audioNames: [], pictureNames: meta.pictureNames || [], lutNames: [], partNames: [] };
+  const centerForOfficialPivot = (scene) => {
+    const box = new THREE.Box3().setFromObject(scene);
+    if (isFinite(box.min.x) && isFinite(box.max.x)) {
+      const c = box.getCenter(new THREE.Vector3());
+      const wrap = new THREE.Group();
+      wrap.position.set(-c.x, -box.min.y, -c.z);
+      while (scene.children.length) wrap.add(scene.children[0]);
+      scene.add(wrap);
+      scene.updateMatrixWorld(true);
+    }
+    return scene;
+  };
   {
     await say(54, "正在加载赛道模型（" + meshNames.length + " 个）…");
     const { GLTFLoader } = await import("../vendor/three/GLTFLoader.js");
@@ -184,21 +196,24 @@ async function boot_() {
           const scene = await new Promise((res, rej) => loader.parse(buf, "", (g) => res(g.scene), rej));
           // 官方 .vb 转 gltf 后各文件内部枢轴不一致（横向最多偏 13 格、纵向有负的），
           // 统一归一到「XZ 居中、底面为原点」，否则模型会飘在半空或插进地里。
-          const box = new THREE.Box3().setFromObject(scene);
-          if (isFinite(box.min.x) && isFinite(box.max.x)) {
-            const c = box.getCenter(new THREE.Vector3());
-            const wrap = new THREE.Group();
-            wrap.position.set(-c.x, -box.min.y, -c.z);
-            while (scene.children.length) wrap.add(scene.children[0]);
-            scene.add(wrap);
-            scene.updateMatrixWorld(true);
-          }
-          return scene;
+          return centerForOfficialPivot(scene);
         } catch (err) {
           // 空 catch 会把"一个模型都没挂上"变成一句看不见的错误：这里记下最后一个失败原因，
           // 全部失败时原样打到首屏，而不是让人对着一片空白猜为什么。
           meshFails.push(base + ext + ": " + String((err && err.message) || err));
         }
+      }
+      // 大地图的 glTF 会超过 BoxPlay 的 48 MiB 模型预算；同一模型的 .bin+.json
+      // 是官方体素网格的紧凑形态，只有几十分之一的体积，这里按同一枢轴规则装配。
+      try {
+        const r = await fetch(MODEL_BASE + encodeURIComponent(base) + ".bin");
+        if (r.ok) {
+          const { buildBoxModel } = await import("./box-model.js");
+          const scene = buildBoxModel(new Uint8Array(await r.arrayBuffer()));
+          return centerForOfficialPivot(scene);
+        }
+      } catch (err) {
+        meshFails.push(base + ".bin: " + String((err && err.message) || err));
       }
       return null;
     };

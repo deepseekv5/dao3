@@ -147,8 +147,14 @@ BoxPlay CLI 认的是“工程根 `boxplay.json` + 静态 `dist/`”，不是 `.
 - 写出 `boxplay.json`（`schemaVersion: 1`、`outputDir: dist`、`entry: index.html`）
   和最小 `package.json`，让导出的目录本身就能被 `boxplay check/upload` 识别。
 
+四张官方图逐张用真实 CLI 检查过。武器试验场与哈哈小镇的 glTF 总量超过 48 MiB 预算，
+导出器会自动切到 `.bin + .json` 紧凑模型格式：只复制世界引用的资产，网页运行时用官方
+模型解码器还原几何。命令行 `--compact` 可以手动强制这一模式。
+
 编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 `vendor/boxplay-cli/`，
 默认不需要用户另外安装；`LAOYOU_BOXPLAY_SYSTEM_CLI=1` 可强制改用 PATH 里的 CLI。
+账号面板走 CLI 的设备码授权：显示验证码和授权页、轮询完成状态、支持取消、登出与关联已有作品；
+应用不保存令牌，也不替用户点网页授权。
 **上传必须由用户点击**：服务端只接受本机 POST，拒绝跨站 Origin；
 首次上传只建私有作品，勾选“发布更新”且已有 `workId` 时才加 `--publish`，
 作品 ID 与发布历史回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路，
@@ -159,6 +165,6 @@ BoxPlay CLI 认的是“工程根 `boxplay.json` + 静态 `dist/`”，不是 `.
 不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP
 也能从文件菜单重新导入编辑器。
 
-`npm run test:boxplay` 的 21 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
-本地预览、批量导出、编辑器入口、假 CLI 发布回写与解除关联，以及导出后的静态项目
-在真浏览器里进入运行态并推进 tick。
+`npm run test:boxplay` 的 30 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
+紧凑模型解码、本地预览、批量导出、编辑器入口、账号登录/登出/关联/封面、
+假 CLI 发布回写与解除关联，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。

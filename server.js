@@ -444,6 +444,10 @@ async function handleBoxPlayApi(req, res, url, parts) {
     const r = await boxplay.status();
     return json(res, 200, { ok: r.code === 0, result: r.result, cliSource: r.cliSource, cliVersion: r.cliVersion, nodeMajor: r.nodeMajor, error: r.code === 0 ? "" : String(r.stderr || "").slice(0, 2000) });
   }
+  if (req.method === "GET" && parts[2] === "login" && parts[3]) {
+    const snap = boxplay.loginSnapshot(String(parts[3]));
+    return snap ? json(res, 200, { ok: true, session: snap }) : json(res, 404, { ok: false, error: "登录会话不存在" });
+  }
   if (req.method === "GET" && parts[2] === "download") {
     const name = path.basename(String(parts[3] || ""));
     if (!/^boxplay-[A-Za-z0-9_-]+-\d+\.zip$/.test(name)) return json(res, 400, { error: "bad file" });
@@ -461,6 +465,32 @@ async function handleBoxPlayApi(req, res, url, parts) {
   let body;
   try { body = await boxplayBody(req); }
   catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+  if (parts[2] === "login") {
+    if (parts[3] === "cancel") return json(res, 200, { ok: boxplay.cancelLogin(String(body.id || "")) });
+    const s = boxplay.startLogin({ site: String(body.site || "") });
+    return json(res, 200, { ok: true, session: s });
+  }
+  if (parts[2] === "logout") {
+    const r = await boxplay.logout();
+    return json(res, r.code === 0 ? 200 : 400, { ok: r.code === 0, error: r.code === 0 ? "" : String(r.stderr || r.stdout || "").slice(0, 2000) });
+  }
+  if (parts[2] === "link") {
+    const worldId = String(body.worldId || "");
+    const workId = String(body.workId || "");
+    if (!safeId(worldId) || !/^[a-f0-9-]{36}$/i.test(workId)) return json(res, 400, { ok: false, error: "世界 ID 或作品 ID 不合法" });
+    if (!readWorld(worldId)) return json(res, 404, { ok: false, error: "世界不存在" });
+    try {
+      const built = await boxplay.buildProject({ id: worldId });
+      const r = await boxplay.linkWork(built.projectDir, workId);
+      if (r.code !== 0) return json(res, 400, { ok: false, error: cliFault("关联作品", r).message });
+      const fresh = readWorld(worldId) || {};
+      fresh.meta = fresh.meta || {};
+      fresh.meta.boxplayWorkId = workId;
+      writeWorld(worldId, fresh);
+      worldMetaCache.delete(worldId);
+      return json(res, 200, { ok: true, workId });
+    } catch (e) { return json(res, 500, { ok: false, error: String(e && e.message || e) }); }
+  }
   if (parts[2] === "batch") {
     const ids = Array.isArray(body.ids) ? body.ids.filter(safeId) : [];
     if (!ids.length) return json(res, 400, { error: "没有可导出的世界" });
@@ -500,6 +530,15 @@ async function handleBoxPlayApi(req, res, url, parts) {
       return json(res, check.code === 0 ? 200 : 400, {
         ok: check.code === 0, result: check.result, error: check.code === 0 ? "" : cliFault("检查网页项目", check).message,
         stderr: String(check.stderr || "").slice(0, 4000),
+      });
+    }
+    if (action === "cover") {
+      const r = await boxplay.generateCover(built.projectDir, { title: options.title, description: options.description });
+      const cover = path.join(built.buildDir, "cover.webp");
+      return json(res, r.code === 0 && fs.existsSync(cover) ? 200 : 400, {
+        ok: r.code === 0 && fs.existsSync(cover),
+        url: fs.existsSync(cover) ? `/boxplay/preview/${id}/cover.webp` : "",
+        error: r.code === 0 ? "" : cliFault("生成封面", r).message,
       });
     }
     if (action !== "upload") return json(res, 404, { error: "not found" });

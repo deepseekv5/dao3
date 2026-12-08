@@ -17,6 +17,25 @@ export async function status() {
   return request("/api/boxplay/status");
 }
 
+export async function login() {
+  return request("/api/boxplay/login", {});
+}
+export async function loginStatus(id) {
+  return request("/api/boxplay/login/" + encodeURIComponent(id));
+}
+export async function cancelLogin(id) {
+  return request("/api/boxplay/login/cancel", { id });
+}
+export async function logout() {
+  return request("/api/boxplay/logout", {});
+}
+export async function linkWork({ worldId, workId }) {
+  return request("/api/boxplay/link", { worldId, workId });
+}
+export async function generateCover({ worldId, title, description }) {
+  return request(`/api/boxplay/${encodeURIComponent(worldId)}/cover`, { title, description });
+}
+
 export async function exportProject({ worldId, title, description }) {
   const j = await request(`/api/boxplay/${encodeURIComponent(worldId)}/export`, { title, description });
   const a = document.createElement("a");
@@ -70,6 +89,83 @@ function historyHtml(history, workId) {
   return rows || '<div class="bp-hrow dim">还没有发布记录</div>';
 }
 
+export function openBoxPlayAccountDialog({ worldId = "", name = "" } = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "modal show";
+  wrap.innerHTML = `<div class="modal-box bp-dialog">
+    <div class="modal-title">BoxPlay 账号</div>
+    <p class="bp-hint">登录、登出和作品关联都交给本机 BoxPlay CLI 的设备授权流程；应用不保存你的令牌，也不会代替你确认网页授权。</p>
+    <div id="bpAccountStatus" class="bp-status">正在读取账号状态…</div>
+    <div class="bp-tools"><button id="bpLogin">登录</button><button id="bpLogout">登出</button></div>
+    <div class="bp-sub">关联本机作品</div>
+    <label>世界 ID<input id="bpLinkWorld" value="${esc(worldId)}" placeholder="当前世界的本地 ID"/></label>
+    <label>作品 ID<input id="bpLinkWork" placeholder="BoxPlay 作品的 UUID"/></label>
+    <div class="bp-tools"><button id="bpLink">关联作品</button></div>
+    <div id="bpAuth" class="bp-auth" hidden></div>
+    <div class="modal-actions"><button id="bpAccountClose">关闭</button></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const $ = (id) => wrap.querySelector("#" + id);
+  const close = () => wrap.remove();
+  const setStatus = (t) => { $("bpAccountStatus").textContent = t; };
+  $("bpAccountClose").onclick = close;
+  wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+
+  const refresh = async () => {
+    try {
+      const j = await status();
+      const me = j.result || {};
+      const who = me.deviceId ? " · 设备 " + String(me.deviceId).slice(0, 8) : "";
+      setStatus(`${j.cliSource === "builtin" ? "内置 CLI" : "系统 CLI"} ${j.cliVersion || ""} · ${me.authenticated ? "已登录" : "未登录"}${who}`);
+    } catch (e) { setStatus("读取状态失败：" + (e.message || e)); }
+  };
+  refresh();
+
+  let poller = null;
+  $("bpLogin").onclick = async () => {
+    $("bpLogin").disabled = true;
+    setStatus("正在发起设备登录…");
+    try {
+      const started = await login();
+      const box = $("bpAuth");
+      box.hidden = false;
+      const link = safeUrl(started.session.url);
+      box.innerHTML = `<div class="bp-code">${esc(started.session.code || "······")}</div>
+        ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">打开授权页</a>` : "授权地址稍后显示"}
+        <button id="bpCancelLogin" class="bp-copy">取消登录</button>`;
+      box.querySelector("#bpCancelLogin").onclick = async () => {
+        if (poller) clearInterval(poller);
+        await cancelLogin(started.session.id).catch(() => {});
+        box.hidden = true; setStatus("已取消登录"); $("bpLogin").disabled = false; refresh();
+      };
+      poller = setInterval(async () => {
+        try {
+          const j = await loginStatus(started.session.id);
+          const s = j.session || {};
+          setStatus(s.done ? (s.ok ? "BoxPlay 已登录" : "登录未完成或已取消") : (s.code ? "设备码 " + s.code : "等待浏览器授权…"));
+          if (s.done) {
+            clearInterval(poller); poller = null; box.hidden = true; $("bpLogin").disabled = false; refresh();
+          }
+        } catch { /* 轮询失败保留上一状态 */ }
+      }, 1000);
+    } catch (e) { setStatus("登录失败：" + (e.message || e)); $("bpLogin").disabled = false; }
+  };
+  $("bpLogout").onclick = async () => {
+    if (!confirm("确定要让本机 BoxPlay CLI 退出登录？之后需要重新设备授权。")) return;
+    setStatus("正在退出…");
+    try { await logout(); setStatus("已退出登录"); } catch (e) { setStatus("退出失败：" + (e.message || e)); }
+    refresh();
+  };
+  $("bpLink").onclick = async () => {
+    const wid = $("bpLinkWorld").value.trim(), work = $("bpLinkWork").value.trim();
+    if (!wid || !work) return setStatus("世界 ID 与作品 ID 都要填");
+    setStatus("正在关联作品…");
+    try { await linkWork({ worldId: wid, workId: work }); setStatus("已关联作品 " + work); }
+    catch (e) { setStatus("关联失败：" + (e.message || e)); }
+  };
+  return wrap;
+}
+
 export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } = {}) {
   let linked = workId;
   const wrap = document.createElement("div");
@@ -84,7 +180,8 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
     <div id="bpStatus" class="bp-status">正在读取 BoxPlay 状态…</div>
     <div class="bp-tools">
       <button id="bpCheck">仅检查</button><button id="bpExport">导出 ZIP</button>
-      <button id="bpPreview">本地预览</button><button id="bpUnlink">解除关联</button>
+      <button id="bpPreview">本地预览</button><button id="bpCover">生成封面</button>
+      <button id="bpAccount">账号</button><button id="bpUnlink">解除关联</button>
     </div>
     <label class="bp-cmd">命令行等价操作<input id="bpCmd" readonly value="boxplay upload ./dist"/></label>
     <button id="bpCopy" class="bp-copy">复制命令</button>
@@ -134,6 +231,18 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
       setStatus("预览已在新标签页打开（纯本地，不会上传）");
     } catch (e) { setStatus("预览失败：" + (e.message || e)); }
   };
+  $("bpCover").onclick = async () => {
+    setStatus("正在生成封面（会消耗 BoxPlay 账号的每日额度）…");
+    try {
+      const j = await generateCover(fields());
+      const img = j.url ? `<img src="${esc(previewUrl(worldId) + "cover.webp")}" alt="封面预览" style="max-width:120px;border-radius:8px"/>` : "";
+      const box = $("bpResult");
+      box.hidden = false;
+      box.innerHTML = `<b>封面已生成</b><br>${img}`;
+      setStatus("封面已写入导出项目，上传时会一起带上");
+    } catch (e) { setStatus("生成封面失败：" + (e.message || e)); }
+  };
+  $("bpAccount").onclick = () => openBoxPlayAccountDialog({ worldId, name: $("bpTitle").value.trim() });
   $("bpUnlink").onclick = async () => {
     try {
       await unlinkWork(worldId);
@@ -183,5 +292,9 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
 }
 
 if (typeof window !== "undefined") {
-  window.__boxplay = { status, exportProject, batchExportWorlds, checkProject, publishProject, unlinkWork, previewUrl, openBoxPlayDialog };
+  window.__boxplay = {
+    status, login, loginStatus, cancelLogin, logout, linkWork, generateCover,
+    exportProject, batchExportWorlds, checkProject, publishProject, unlinkWork, previewUrl,
+    openBoxPlayDialog, openBoxPlayAccountDialog,
+  };
 }

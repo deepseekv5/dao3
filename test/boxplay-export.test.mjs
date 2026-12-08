@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createBoxPlay } from "../server/boxplay.mjs";
+import { buildBoxModel } from "../public/js/box-model.js";
 import { freePort, launchChrome, Session } from "./cdp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -47,6 +48,24 @@ ok("除封面外没有检查警告", diagnostic.every((d) => d.code === "COVER_M
 const zip = boxplay.exportZip({ projectDir: built.projectDir, id: WORLD_ID, title: built.title });
 const zipBytes = fs.readFileSync(zip.file);
 ok("导出 ZIP 可下载且含工程配置", zipBytes.subarray(0, 2).toString() === "PK" && zip.bytes > 100000, zip.bytes + " bytes");
+
+const COMPACT_ID = "compact0001";
+const compactPayload = {
+  ...payload, meta: { ...payload.meta, name: "紧凑模型验证", meshNames: ["ADS"] },
+};
+fs.writeFileSync(path.join(WORLDS, COMPACT_ID + ".json.gz"), zlib.gzipSync(Buffer.from(JSON.stringify(compactPayload))));
+const compactDir = path.join(temp, "assets", COMPACT_ID, "models");
+fs.mkdirSync(compactDir, { recursive: true });
+for (const ext of ["bin", "json", "gltf"]) {
+  fs.copyFileSync(path.join(ROOT, "server", "data", "assets", "wmx135wdjujie", "models", "ADS." + ext), path.join(compactDir, "ADS." + ext));
+}
+const compactBuilt = await boxplay.buildProject({ id: COMPACT_ID, title: "紧凑模型验证", compact: true });
+const compactBin = path.join(compactBuilt.buildDir, "assets", "models", "ADS.bin");
+ok("紧凑模式落盘 .bin/.json 而不占 glTF 预算", compactBuilt.compact === true && fs.existsSync(compactBin) && !fs.existsSync(path.join(compactBuilt.buildDir, "assets", "models", "ADS.gltf")));
+const decoded = buildBoxModel(new Uint8Array(fs.readFileSync(compactBin)));
+let compactVerts = 0;
+decoded.traverse((o) => { if (o.isMesh) compactVerts += o.geometry.attributes.position.count; });
+ok("紧凑模型能被官方解码器还原成真实几何", compactVerts > 0, compactVerts + " vertices");
 
 const port = await freePort(5260);
 const server = spawn(process.execPath, [path.join(ROOT, "server.js")], {
@@ -100,6 +119,18 @@ if (cmd === 'upload') {
   console.log(JSON.stringify({ workId: 'stub-work-123', published: false, approvalUrl: 'https://example.invalid/approval' }));
   process.exit(0);
 }
+if (cmd === 'login') {
+  console.error('请在浏览器完成授权：https://example.invalid/cli-auth');
+  console.error('设备验证码：123456');
+  process.exit(0);
+}
+if (cmd === 'logout') { console.log(JSON.stringify({ ok: true })); process.exit(0); }
+if (cmd === 'link') { console.log(JSON.stringify({ ok: true })); process.exit(0); }
+if (cmd === 'cover') {
+  fs.writeFileSync('dist/cover.webp', Buffer.from('RIFF0000WEBPVP8 stub cover'));
+  console.log(JSON.stringify({ ok: true, path: 'dist/cover.webp' }));
+  process.exit(0);
+}
 process.exit(1);
 `);
 fs.chmodSync(stubCli, 0o755);
@@ -123,6 +154,23 @@ const unlink = await fetch(STUB + `/api/world/${WORLD_ID}/meta`, {
   method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ boxplayWorkId: "" }),
 }).then((r) => r.json());
 ok("可以解除本机作品关联", unlink.ok === true && readWorld(WORLD_ID).meta.boxplayWorkId === "");
+const loginStart = await fetch(STUB + "/api/boxplay/login", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+}).then((r) => r.json());
+await sleep(400);
+const loginSnap = await fetch(STUB + "/api/boxplay/login/" + loginStart.session.id).then((r) => r.json());
+ok("应用内登录能拿到设备码与授权页", !!loginStart.session.id && loginSnap.session.code === "123456" && /example\.invalid/.test(loginSnap.session.url), JSON.stringify(loginSnap.session).slice(0, 180));
+const logoutRes = await fetch(STUB + "/api/boxplay/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+ok("应用内登出走 CLI", logoutRes.ok === true);
+const linkRes = await fetch(STUB + "/api/boxplay/link", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ worldId: WORLD_ID, workId: "11111111-1111-4111-8111-111111111111" }),
+}).then((r) => r.json());
+ok("应用内关联作品会回写世界", linkRes.ok === true && readWorld(WORLD_ID).meta.boxplayWorkId === "11111111-1111-4111-8111-111111111111");
+const coverRes = await fetch(STUB + `/api/boxplay/${WORLD_ID}/cover`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "BoxPlay 测试图" }),
+}).then((r) => r.json());
+ok("应用内生成封面并返回预览地址", coverRes.ok === true && /cover\.webp$/.test(coverRes.url), JSON.stringify(coverRes).slice(0, 160));
 stubServer.kill("SIGTERM");
 
 const { port: cdpPort } = await launchChrome({});
@@ -130,6 +178,9 @@ const s = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760
 await s.goto(BASE + "/edit/" + WORLD_ID, { settleMs: 2500 });
 for (let i = 0; i < 60 && !(await s.evaluate(`!!window.__editor`)); i++) await sleep(500);
 ok("编辑器加载了 BoxPlay 发布按钮", await s.evaluate(`!!document.getElementById("btnBoxPlay")`));
+ok("编辑器加载了 BoxPlay 账号入口", await s.evaluate(`!!document.getElementById("btnBoxPlayAccount") && document.body.textContent.includes("BoxPlay 账号…")`));
+const accountOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayAccountDialog({ worldId: '${WORLD_ID}' }); return !!document.querySelector('.bp-auth') || !!document.getElementById('bpLogin'); })()`);
+ok("账号对话框能打开", accountOk === true);
 ok("文件菜单里有导入/导出与发布入口", await s.evaluate(`document.body.textContent.includes("导入 BoxPlay 网页项目") && document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
 const dialogOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayDialog({ worldId: '${WORLD_ID}', name: 'BoxPlay 测试图' }); return !!document.querySelector('.bp-dialog'); })()`);
 ok("发布对话框能打开", dialogOk === true);
