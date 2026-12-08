@@ -15,7 +15,7 @@
 | 在线文档 / 介绍站 | <https://deepseekv5.github.io/dao3/> · 文档中心 <https://deepseekv5.github.io/dao3/documentation.html> |
 | 最近更新全览 | [3.9.13 → 3.9.39：液态玻璃、VS Code 工作区、DAW、官方模型与全局导入](UPDATES-3.9.md) |
 | **网页体验版** | <https://deepseekv5.github.io/dao3play/> — 不装 Node、不下载包，浏览器里直接跑官方赛车模板（手机可玩） |
-| **BoxPlay 导出 / 发布** | 编辑器顶栏、文件菜单与工作台都能导出静态网页项目，或用本机 BoxPlay CLI 上传到自己的作品 |
+| **BoxPlay 导出 / 发布** | 编辑器与工作台都能导出静态网页项目；内置 BoxPlay CLI，支持检查、本地预览、批量导出与直接发布 |
 | 运行时要求 | Node.js ≥ 18，**零第三方依赖**（只用 Node 内置模块） |
 | 授权 | Apache-2.0（代码）· 素材来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 | 社区层 | 账号 / 关注 / 好友 / 发布快照 / 评论 / 世界与私聊频道，服务端持久化，`node test/community.test.mjs` 跑完自报条数 |
@@ -53,9 +53,11 @@ node start.mjs --port=5173 --no-open
 ### 导出到 BoxPlay
 
 先在编辑器里点“发布到 BoxPlay”（顶栏上传图标，或文件菜单同名项），或在工作台一行的 `BP` 按钮。
-流程只用本机已经安装的 `boxplay` CLI：生成 `boxplay.json + dist/` → `boxplay check` → `boxplay upload`。
+CLI 已经内置在 `vendor/boxplay-cli/`，不需要 `npm install`：生成 `boxplay.json + dist/` → `check` → `upload`。
+对话框里还能“仅检查”、导出 ZIP、打开本地预览、解除本机关联、复制等价命令；每次发布都留在本机历史里。
 首次上传只会创建私有作品并给出审核链接；已有作品勾选“发布更新”才会调用 `--publish`。
 发布成功后作品 ID 写回世界存档，下次改图继续更新同一个作品，不会重复建新作品。
+工作台的“批量导出 BP”把多个世界打成一个项目集 ZIP，导出的 ZIP 也能从文件菜单导入回来。
 不代登录、不碰官方编辑器内容；点按钮之前不会发生任何上传。
 
 命令行也能导出：

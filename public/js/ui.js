@@ -1034,6 +1034,7 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
   [["返回主界面", () => $("btnHome").click()],
    ["新建世界", () => window.__openSizeModal && window.__openSizeModal()], ["保存 (Ctrl+S)", save],
    ["导入项目包 (.zip / .boxproject)", () => pickFile(".zip,.boxproject", async (f) => { await importProject(f); })],
+   ["导入 BoxPlay 网页项目 (.zip)", () => pickFile(".zip", async (f) => { await importProject(f); })],
    ["导出项目包 (.zip) 全部内容", () => io.exportProjectZip({ world: liveWorld(), state }).then((r) => toast(`已导出 ${r.entries} 个文件 · ${(r.bytes / 1048576).toFixed(1)} MB`))],
    ["导出 BoxPlay 网页项目 (.zip)", async () => {
      if (state.dirty) await save();
@@ -1086,9 +1087,18 @@ export function buildUI({ state, atlas, world, renderer, history, ctx, save, loa
       worldId: window.__editor.worldId,
       name: state.meta.displayName || state.meta.name || window.__editor.worldId,
       workId: state.meta.boxplayWorkId || "",
+      history: state.meta.boxplayHistory || [],
     });
     dialog.addEventListener("boxplay-published", (e) => {
-      if (e.detail && e.detail.workId) state.meta.boxplayWorkId = e.detail.workId;
+      if (!e.detail) return;
+      if (e.detail.workId) state.meta.boxplayWorkId = e.detail.workId;
+      state.meta.boxplayHistory = [{
+        at: Date.now(), title: e.detail.title, workId: e.detail.workId, published: e.detail.published,
+        playUrl: e.detail.playUrl, approvalUrl: e.detail.approvalUrl,
+      }, ...(state.meta.boxplayHistory || [])].slice(0, 10);
+    });
+    dialog.addEventListener("boxplay-unlinked", () => {
+      delete state.meta.boxplayWorkId;
     });
   }
   const bb = $("btnBoxPlay");

@@ -250,7 +250,7 @@ async function act(action, id) {
   }
   if (action === "bp") {
     const { openBoxPlayDialog } = await import("/js/boxplay.js");
-    return openBoxPlayDialog({ worldId: id, name: w.name || id, workId: w.boxplayWorkId || "" });
+    return openBoxPlayDialog({ worldId: id, name: w.name || id, workId: w.boxplayWorkId || "", history: w.boxplayHistory || [] });
   }
   if (action === "ren") {
     const name = prompt("新的项目名称", w.name || id);
@@ -400,6 +400,15 @@ $("btnNew").onclick = openNew;
 $("newCancel").onclick = closeNew;
 $("newOk").onclick = submitNew;
 $("btnImport").onclick = () => $("htFile").click();
+$("btnBatchBoxPlay").onclick = async () => {
+  if (!WORLD.length) return tip("还没有可导出的世界", 2400);
+  const { batchExportWorlds } = await import("/js/boxplay.js");
+  tip(`正在打包 ${WORLD.length} 个世界…`, 0);
+  try {
+    const r = await batchExportWorlds({ ids: WORLD.map((w) => w.id), title: "老攸元宇宙 · BoxPlay 项目集" });
+    tip(`已导出 ${r.projects.length} 个项目 · ${(r.bytes / 1048576).toFixed(1)} MB`);
+  } catch (e) { tip("批量导出失败：" + (e.message || e), 3600); }
+};
 $("htFile").onchange = () => { const f = $("htFile").files[0]; if (f) importFile(f); $("htFile").value = ""; };
 $("btnReload").onclick = () => { refresh(); tip("已刷新"); };
 $("wbAbout").onclick = () => window.__showDisclaimer && window.__showDisclaimer();

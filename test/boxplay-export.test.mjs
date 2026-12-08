@@ -69,6 +69,20 @@ if (exportJson.url) {
 
 const status = await fetch(BASE + "/api/boxplay/status").then((r) => r.json());
 ok("本机 CLI 状态可查询", typeof status.ok === "boolean", JSON.stringify(status).slice(0, 160));
+ok("默认使用内置 CLI 副本", status.cliSource === "builtin" && /^\d+\.\d+\.\d+$/.test(status.cliVersion), `${status.cliSource} ${status.cliVersion}`);
+
+const checkOnly = await fetch(BASE + `/api/boxplay/${WORLD_ID}/check`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "BoxPlay 测试图", notes: "仅检查" }),
+}).then((r) => r.json());
+ok("仅检查接口不上传也能跑", checkOnly.ok === true && checkOnly.result.files > 0, JSON.stringify(checkOnly).slice(0, 160));
+const preview = await fetch(BASE + `/boxplay/preview/${WORLD_ID}/`);
+const previewHtml = await preview.text();
+ok("本地预览直接服务导出产物", preview.ok && /<html/i.test(previewHtml) && !previewHtml.includes("/api/"), preview.status + " " + previewHtml.length);
+const batchRes = await fetch(BASE + "/api/boxplay/batch", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [WORLD_ID] }),
+});
+const batchJson = await batchRes.json();
+ok("批量导出把一个项目集打成一个 ZIP", batchRes.ok && batchJson.projects.length === 1 && batchJson.bytes > 100000, JSON.stringify(batchJson).slice(0, 180));
 
 // 真上传会写到账号，测试只能用假 CLI 验证"按钮 → 服务端 → 回写 workId"这条链路。
 const stubBin = path.join(temp, "bin");
@@ -92,7 +106,7 @@ fs.chmodSync(stubCli, 0o755);
 const stubPort = await freePort(5660);
 const stubServer = spawn(process.execPath, [path.join(ROOT, "server.js")], {
   cwd: ROOT,
-  env: { ...process.env, DATA_DIR: temp, LAOYOU_NO_UPDATE: "1", PORT: String(stubPort), PATH: stubBin + path.delimiter + (process.env.PATH || "") },
+  env: { ...process.env, DATA_DIR: temp, LAOYOU_NO_UPDATE: "1", PORT: String(stubPort), LAOYOU_BOXPLAY_SYSTEM_CLI: "1", PATH: stubBin + path.delimiter + (process.env.PATH || "") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 const STUB = "http://127.0.0.1:" + stubPort;
@@ -104,6 +118,11 @@ const uploadRes = await fetch(STUB + `/api/boxplay/${WORLD_ID}/upload`, {
 const uploadJson = await uploadRes.json();
 ok("发布接口走通 CLI 并返回作品 ID", uploadRes.ok && uploadJson.ok && uploadJson.workId === "stub-work-123", JSON.stringify(uploadJson).slice(0, 200));
 ok("发布后把作品 ID 回写世界存档", readWorld(WORLD_ID).meta.boxplayWorkId === "stub-work-123");
+ok("发布记录写进世界存档", (readWorld(WORLD_ID).meta.boxplayHistory || []).length >= 1);
+const unlink = await fetch(STUB + `/api/world/${WORLD_ID}/meta`, {
+  method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ boxplayWorkId: "" }),
+}).then((r) => r.json());
+ok("可以解除本机作品关联", unlink.ok === true && readWorld(WORLD_ID).meta.boxplayWorkId === "");
 stubServer.kill("SIGTERM");
 
 const { port: cdpPort } = await launchChrome({});
@@ -111,7 +130,7 @@ const s = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760
 await s.goto(BASE + "/edit/" + WORLD_ID, { settleMs: 2500 });
 for (let i = 0; i < 60 && !(await s.evaluate(`!!window.__editor`)); i++) await sleep(500);
 ok("编辑器加载了 BoxPlay 发布按钮", await s.evaluate(`!!document.getElementById("btnBoxPlay")`));
-ok("文件菜单里有导出与发布入口", await s.evaluate(`document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
+ok("文件菜单里有导入/导出与发布入口", await s.evaluate(`document.body.textContent.includes("导入 BoxPlay 网页项目") && document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
 const dialogOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayDialog({ worldId: '${WORLD_ID}', name: 'BoxPlay 测试图' }); return !!document.querySelector('.bp-dialog'); })()`);
 ok("发布对话框能打开", dialogOk === true);
 

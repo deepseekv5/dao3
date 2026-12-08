@@ -1,0 +1,16 @@
+{
+  "name": "boxplay-cli",
+  "version": "0.1.27",
+  "description": "BoxPlay developer tools",
+  "bin": {
+    "boxplay": "boxplay.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "boxplay.cjs",
+    "voxa-worker.cjs"
+  ],
+  "license": "UNLICENSED"
+}

@@ -147,11 +147,18 @@ BoxPlay CLI 认的是“工程根 `boxplay.json` + 静态 `dist/`”，不是 `.
 - 写出 `boxplay.json`（`schemaVersion: 1`、`outputDir: dist`、`entry: index.html`）
   和最小 `package.json`，让导出的目录本身就能被 `boxplay check/upload` 识别。
 
-编辑器顶栏、文件菜单与工作台都有入口。**上传必须由用户点击**：服务端只接受本机 POST，
-拒绝跨站 Origin，调用的是这台机器上已登录的 `boxplay upload`；
+编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 `vendor/boxplay-cli/`，
+默认不需要用户另外安装；`LAOYOU_BOXPLAY_SYSTEM_CLI=1` 可强制改用 PATH 里的 CLI。
+**上传必须由用户点击**：服务端只接受本机 POST，拒绝跨站 Origin；
 首次上传只建私有作品，勾选“发布更新”且已有 `workId` 时才加 `--publish`，
-作品 ID 回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路，
+作品 ID 与发布历史回写世界存档，后续改动更新同一个作品。测试用假 CLI 覆盖整条回写链路，
 绝不把测试作品发到账号。
 
-`npm run test:boxplay` 的 15 项断言覆盖构建、CLI 检查、ZIP 下载、编辑器入口、
-假 CLI 发布回写，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。
+发布对话框还带“仅检查 / 导出 ZIP / 本地预览 / 解除关联 / 复制命令”。
+本地预览直接服务 staging 里的 `dist/`，不上传也不改世界；解除关联只删本机绑定，
+不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP
+也能从文件菜单重新导入编辑器。
+
+`npm run test:boxplay` 的 21 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
+本地预览、批量导出、编辑器入口、假 CLI 发布回写与解除关联，以及导出后的静态项目
+在真浏览器里进入运行态并推进 tick。

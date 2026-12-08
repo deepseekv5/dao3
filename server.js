@@ -410,6 +410,7 @@ function worldMeta(id, st) {
     shapeArr: Array.isArray(w && w.shape) ? w.shape : null,
     created: meta.created || null,
     boxplayWorkId: meta.boxplayWorkId || "",
+    boxplayHistory: Array.isArray(meta.boxplayHistory) ? meta.boxplayHistory.slice(-10) : [],
   };
   worldMetaCache.set(id, rec);
   return rec;
@@ -441,7 +442,7 @@ async function handleBoxPlayApi(req, res, url, parts) {
   if (!isLoopback(req.socket && req.socket.remoteAddress)) return json(res, 403, { error: "BoxPlay 发布只对本机开放" });
   if (req.method === "GET" && parts[2] === "status") {
     const r = await boxplay.status();
-    return json(res, 200, { ok: r.code === 0, result: r.result, error: r.code === 0 ? "" : String(r.stderr || "").slice(0, 2000) });
+    return json(res, 200, { ok: r.code === 0, result: r.result, cliSource: r.cliSource, cliVersion: r.cliVersion, nodeMajor: r.nodeMajor, error: r.code === 0 ? "" : String(r.stderr || "").slice(0, 2000) });
   }
   if (req.method === "GET" && parts[2] === "download") {
     const name = path.basename(String(parts[3] || ""));
@@ -451,7 +452,7 @@ async function handleBoxPlayApi(req, res, url, parts) {
     res.writeHead(200, { "Content-Type": "application/zip", "Content-Length": fs.statSync(file).size, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" });
     return fs.createReadStream(file).pipe(res);
   }
-  if (req.method !== "POST" || !safeId(parts[2])) return json(res, 404, { error: "not found" });
+  if (req.method !== "POST") return json(res, 404, { error: "not found" });
   const origin = String(req.headers.origin || "");
   const host = String(req.headers.host || "");
   if (origin && host && origin !== "http://" + host && origin !== "https://" + host) {
@@ -460,6 +461,18 @@ async function handleBoxPlayApi(req, res, url, parts) {
   let body;
   try { body = await boxplayBody(req); }
   catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+  if (parts[2] === "batch") {
+    const ids = Array.isArray(body.ids) ? body.ids.filter(safeId) : [];
+    if (!ids.length) return json(res, 400, { error: "没有可导出的世界" });
+    try {
+      const zip = await boxplay.exportBundle({ ids, title: String(body.title || "BoxPlay 项目集").slice(0, 80) });
+      return json(res, 200, {
+        ok: true, url: "/api/boxplay/download/" + zip.name, name: zip.name.replace(/^boxplay-/i, "BoxPlay-"),
+        bytes: zip.bytes, files: zip.files, projects: zip.projects,
+      });
+    } catch (e) { return json(res, 500, { ok: false, error: String(e && e.message || e) }); }
+  }
+  if (!safeId(parts[2])) return json(res, 404, { error: "not found" });
   const id = parts[2];
   const action = parts[3] || "upload";
   const world = readWorld(id);
@@ -482,19 +495,32 @@ async function handleBoxPlayApi(req, res, url, parts) {
         bytes: zip.bytes, files: zip.files, title: built.title, workId: built.workId,
       });
     }
+    if (action === "check") {
+      const check = await boxplay.checkProject(built.projectDir, options.notes);
+      return json(res, check.code === 0 ? 200 : 400, {
+        ok: check.code === 0, result: check.result, error: check.code === 0 ? "" : cliFault("检查网页项目", check).message,
+        stderr: String(check.stderr || "").slice(0, 4000),
+      });
+    }
     if (action !== "upload") return json(res, 404, { error: "not found" });
     const check = await boxplay.checkProject(built.projectDir, options.notes);
     if (check.code !== 0) return json(res, 400, { ok: false, step: "check", error: cliFault("检查网页项目", check).message, check: check.result, stderr: String(check.stderr || "").slice(0, 4000) });
     const upload = await boxplay.uploadProject(built.projectDir, options);
     if (upload.code !== 0) return json(res, 400, { ok: false, step: "upload", error: cliFault("上传网页项目", upload).message, result: upload.result, stderr: String(upload.stderr || "").slice(0, 4000) });
     const workId = boxplay.readWorkId(built.projectDir) || (upload.result && (upload.result.workId || upload.result.projectId)) || built.workId;
-    if (workId && meta.boxplayWorkId !== workId) {
-      const fresh = readWorld(id) || world;
-      fresh.meta = fresh.meta || {};
-      fresh.meta.boxplayWorkId = workId;
-      writeWorld(id, fresh);
-      worldMetaCache.delete(id);
-    }
+    const fresh = readWorld(id) || world;
+    fresh.meta = fresh.meta || {};
+    if (workId && fresh.meta.boxplayWorkId !== workId) fresh.meta.boxplayWorkId = workId;
+    const history = Array.isArray(fresh.meta.boxplayHistory) ? fresh.meta.boxplayHistory : [];
+    history.unshift({
+      at: Date.now(), title: built.title, workId, notes: String(options.notes || "").slice(0, 500),
+      published: !!(upload.result && upload.result.published),
+      playUrl: (upload.result && upload.result.playUrl) || "",
+      approvalUrl: (upload.result && (upload.result.approvalUrl || upload.result.reviewUrl || upload.result.manageUrl)) || "",
+    });
+    fresh.meta.boxplayHistory = history.slice(0, 10);
+    writeWorld(id, fresh);
+    worldMetaCache.delete(id);
     return json(res, 200, {
       ok: true, workId, title: built.title, firstUpload: !built.workId,
       published: !!(upload.result && upload.result.published),
@@ -519,6 +545,7 @@ function listWorlds() {
       products: m.products || 0, ui: m.ui || 0,
       shape: m.shape || null, shapeArr: m.shapeArr || null,
       cover: worldAssetExists(id, "cover.png") ? 1 : 0,
+      boxplayWorkId: m.boxplayWorkId, boxplayHistory: m.boxplayHistory,
     };
   }).sort((a, b) => b.mtime - a.mtime);
 }
@@ -965,6 +992,7 @@ const server = http.createServer((req, res) => {
             if (patch[k] !== undefined) w.meta[k] = patch[k];
           }
           if (patch.displayName !== undefined) w.meta.displayName = patch.displayName;
+          if (patch.boxplayWorkId !== undefined) w.meta.boxplayWorkId = String(patch.boxplayWorkId || "").slice(0, 80);
           const size = writeWorld(parts[2], w);
           worldMetaCache.delete(parts[2]);
           json(res, 200, { ok: true, id: parts[2], bytes: size });
@@ -1240,6 +1268,23 @@ const server = http.createServer((req, res) => {
       return;
     }
     return json(res, 404, { error: "no such api" });
+  }
+
+  // BoxPlay 导出产物的本地预览：不改世界、不上传，直接服务 staging 里的 dist。
+  if (pathname.startsWith("/boxplay/preview/")) {
+    const seg = pathname.split("/").filter(Boolean);
+    const id = seg[2] || "";
+    if (!safeId(id)) return send(res, 400, "bad preview id");
+    const base = path.resolve(boxplay.stageRoot, id, "dist");
+    const rel = seg.slice(3).join("/") || "index.html";
+    const file = path.resolve(base, rel);
+    if (file !== base && !file.startsWith(base + path.sep)) return send(res, 403, "forbidden");
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, "请先生成 BoxPlay 网页项目");
+    const ext = path.extname(file).toLowerCase();
+    return fs.readFile(file, (err, buf) => {
+      if (err) return send(res, 500, "read error");
+      send(res, 200, buf, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": "no-store" });
+    });
   }
 
   // ---- editor route fallback ----

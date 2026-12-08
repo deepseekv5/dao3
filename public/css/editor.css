@@ -347,6 +347,17 @@ button.sb-btn.active{color:#fff;border-color:var(--primary);background:var(--pri
 .bp-status{font-size:12px;line-height:1.6;color:var(--font-white-minor);padding:8px 10px;border:1px solid var(--grey2);border-radius:8px;background:rgba(0,0,0,.22);word-break:break-all}
 .bp-result{margin-top:10px;font-size:12px;line-height:1.8;color:var(--font-white-main)}
 .bp-result a{color:var(--primary)}
+.bp-tools{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.bp-tools button,.bp-copy{padding:6px 10px;border:1px solid var(--grey2);border-radius:7px;background:rgba(0,0,0,.25);color:var(--font-white-main);font-size:12px}
+.bp-tools button:hover,.bp-copy:hover{border-color:var(--primary);color:var(--primary)}
+.bp-cmd{margin:4px 0 6px!important}
+.bp-copy{margin-bottom:8px}
+.bp-sub{font-size:11px;color:var(--font-white-minor);margin:8px 0 4px}
+.bp-history{max-height:96px;overflow:auto;border:1px solid var(--grey2);border-radius:8px;background:rgba(0,0,0,.2)}
+.bp-hrow{padding:6px 9px;font-size:11px;line-height:1.6;color:var(--font-white-minor);border-bottom:1px solid rgba(255,255,255,.05)}
+.bp-hrow:last-child{border-bottom:0}
+.bp-hrow a{color:var(--primary);margin-left:6px}
+.bp-hrow.dim{opacity:.65}
 
 /* script drawer */
 .drawer{position:absolute;left:14px;right:314px;bottom:14px;height:0;background:rgba(18,18,18,.97);border:1px solid var(--grey2);border-radius:12px;z-index:25;overflow:hidden;transition:height .25s ease;display:flex;flex-direction:column}

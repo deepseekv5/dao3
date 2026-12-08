@@ -39,6 +39,19 @@ Apache-2.0 的上游仓库，可再分发；音频与赛道模型不随仓库分
     本项目自己的 Three.js 网格装配代码见 public/js/box-model.js。
 
 
+2c. BoxPlay CLI（内置副本，许可声明不明确）
+-------------------------------------------
+    路径：vendor/boxplay-cli/{boxplay.cjs, voxa-worker.cjs, package.json}
+    版本：0.1.27
+    来源：用户本机已安装的 boxplay-cli；package.json 标为 UNLICENSED。
+
+    内置它只是为了让编辑器的导出/检查/发布在本机零 npm 依赖地工作。
+    命令行本体与其工作线程按原字节保存，没有再授权声明；使用它等于使用
+    BoxPlay 提供的命令行工具，受 BoxPlay 自身的服务条款约束。
+    若 BoxPlay 要求移除再分发副本，删除 vendor/boxplay-cli/ 后编辑器会自动
+    回退到 PATH 里用户自己安装的 boxplay，功能边界不变。
+
+
 3. 上游 Apache-2.0 素材（有授权，随仓库分发被明确允许）
 ------------------------------------------------------
     Box3Blocks-unityPackage   © 2026 神岛实验室   Apache-2.0

@@ -7,6 +7,17 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_ROOT = ROOT;
 const DEFAULT_PLAY = path.join(ROOT, "play");
+const BUILTIN_CLI = path.join(ROOT, "vendor", "boxplay-cli", "boxplay.cjs");
+const NODE_MAJOR = Number(String(process.versions.node || "0").split(".")[0]) || 0;
+let BUILTIN_VERSION = "";
+try { BUILTIN_VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(BUILTIN_CLI), "package.json"), "utf8")).version || ""; } catch { /* 内置副本被移除 */ }
+
+function cliExec(args) {
+  if (process.env.LAOYOU_BOXPLAY_SYSTEM_CLI !== "1" && fs.existsSync(BUILTIN_CLI) && NODE_MAJOR >= 22) {
+    return { command: process.execPath, args: [BUILTIN_CLI, ...args], source: "builtin", version: BUILTIN_VERSION };
+  }
+  return { command: "boxplay", args, source: "system", version: "" };
+}
 
 const safeId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(id);
 const stamp = () => new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
@@ -27,7 +38,8 @@ function parseCliJson(text) {
 function runCli(args, cwd, { label = "boxplay", timeout = 5 * 60 * 1000 } = {}) {
   return new Promise((resolve) => {
     let out = "", err = "";
-    const child = spawn("boxplay", args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const cli = cliExec(args);
+    const child = spawn(cli.command, cli.args, { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
     const take = (chunk, which) => {
       const text = String(chunk);
       if (which === "out") { if (out.length < 1024 * 1024) out += text; }
@@ -41,11 +53,11 @@ function runCli(args, cwd, { label = "boxplay", timeout = 5 * 60 * 1000 } = {}) 
     }, timeout);
     child.on("error", (e) => {
       clearTimeout(timer);
-      resolve({ code: 127, stdout: out, stderr: err + "\n" + (e && e.message || e), result: null, args });
+      resolve({ code: 127, stdout: out, stderr: err + "\n" + (e && e.message || e), result: null, args, source: cli.source, version: cli.version });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code: code ?? 1, stdout: out, stderr: err, result: parseCliJson(out), args });
+      resolve({ code: code ?? 1, stdout: out, stderr: err, result: parseCliJson(out), args, source: cli.source, version: cli.version });
     });
   });
 }
@@ -277,7 +289,7 @@ export function createBoxPlay({
       "  boxplay upload dist",
       "",
       "首次上传会创建私有作品并要求网页确认；首次发布请在 BoxPlay 作品页完成。",
-      "已有公开作品可用-editor 的“发布到 BoxPlay”勾选发布更新。",
+      "已有公开作品可在编辑器的“发布到 BoxPlay”里勾选发布更新。",
       "",
     ].join("\n"));
 
@@ -299,8 +311,9 @@ export function createBoxPlay({
     return runCli(args, projectDir, { label: "boxplay upload", timeout: 8 * 60 * 1000 });
   }
 
-  function status() {
-    return runCli(["status"], root, { label: "boxplay status", timeout: 30000 });
+  async function status() {
+    const r = await runCli(["status"], root, { label: "boxplay status", timeout: 30000 });
+    return { ...r, cliSource: r.source, cliVersion: r.version || BUILTIN_VERSION, nodeMajor: NODE_MAJOR };
   }
 
   function exportZip({ projectDir, id, title }) {
@@ -314,8 +327,23 @@ export function createBoxPlay({
     return { file: target, name: path.basename(target), bytes: fs.statSync(target).size, files: files.length, title };
   }
 
+  async function exportBundle({ ids = [], title = "BoxPlay 项目集" }) {
+    const files = [];
+    const built = [];
+    for (const id of ids.slice(0, 24)) {
+      if (!safeId(id)) continue;
+      const b = await buildProject({ id, title });
+      built.push({ id, title: b.title, workId: b.workId });
+      for (const f of walk(b.projectDir)) files.push({ name: `boxplay-suite/${id}/${f.rel}`, data: fs.readFileSync(f.abs) });
+    }
+    const target = path.join(exportRoot, `boxplay-suite-${stamp()}.zip`);
+    fs.writeFileSync(target, writeZip(files));
+    return { file: target, name: path.basename(target), bytes: fs.statSync(target).size, files: files.length, projects: built };
+  }
+
   return {
-    stageRoot, exportRoot, buildProject, checkProject, uploadProject, status, exportZip,
+    stageRoot, exportRoot, buildProject, checkProject, uploadProject, status, exportZip, exportBundle,
+    cliInfo: () => cliExec([]),
     readWorkId(projectDir) {
       try { return clean(JSON.parse(fs.readFileSync(path.join(projectDir, "boxplay.json"), "utf8")).workId, 80); }
       catch { return ""; }

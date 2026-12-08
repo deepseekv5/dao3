@@ -18,10 +18,12 @@ server/data/
 # 顶层 vendor/ 里每个子目录都是各上游仓库自己的 clone（带 .git），作为嵌套仓库
 # 无法、也不应入库。其中可再分发的两张小表已复制到 data/upstream/（随 LICENSE 一起走）。
 #
-# 必须写成 /vendor/：gitignore 的 "vendor/" 会匹配**任意层级**同名目录，
+# 必须锚定到根目录：gitignore 的 "vendor/" 会匹配**任意层级**同名目录，
 # 于是把随包分发的 MIT three.js（public/vendor/）也一起吞掉 —— 那会让 clone 出来的
-# 仓库没有渲染器、整个应用白屏。锚定到根目录才不会误伤。
-/vendor/
+# 仓库没有渲染器、整个应用白屏。用 /vendor/* 而不是 /vendor/，这样内置 CLI 副本
+# 还能从忽略里捞回来；其它上游 clone 仍然整目录忽略。
+/vendor/*
+!/vendor/boxplay-cli/
 
 # ── 本地状态与产物 ──────────────────────────────────────────────────
 tmp/

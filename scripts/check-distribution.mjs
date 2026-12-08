@@ -30,8 +30,10 @@ const SHIPPED_ASSETS = "official-project/racing-assets/";
 // 它必须随包，否则「内置机甲」这个入口在装完之后是空的；
 // 但例外只开这一个前缀，别处再冒出 .glb 依旧算越界。
 const SHIPPED_MODELS = "public/skins/";
+// BoxPlay CLI 内置副本是零依赖发布能力的一部分；许可状态在 THIRD_PARTY_NOTICES.md 里显式登记。
+const BUILTIN_CLI = "vendor/boxplay-cli/";
 const OK_OVERRIDE = (p) => p.endsWith("cids.json") || p.endsWith(".gitkeep")
-  || p === SHIPPED_MAP || p.startsWith(SHIPPED_ASSETS) || p.startsWith(SHIPPED_MODELS);
+  || p === SHIPPED_MAP || p.startsWith(SHIPPED_ASSETS) || p.startsWith(SHIPPED_MODELS) || p.startsWith(BUILTIN_CLI);
 
 const SECRET_RES = [
   /ghp_[A-Za-z0-9]{20,}/,
