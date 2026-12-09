@@ -567,7 +567,7 @@ async function handleBoxPlayApi(req, res, url, parts) {
       const check = await boxplay.checkProject(built.projectDir, options.notes);
       return json(res, check.code === 0 ? 200 : 400, {
         ok: check.code === 0, result: check.result, error: check.code === 0 ? "" : cliFault("检查网页项目", check).message,
-        stderr: String(check.stderr || "").slice(0, 4000),
+        diagnostics: built.diagnostics || [], stderr: String(check.stderr || "").slice(0, 4000),
       });
     }
     if (action === "cover") {

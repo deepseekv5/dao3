@@ -24,7 +24,7 @@ fs.mkdirSync(WORLDS, { recursive: true });
 const payload = {
   formatVersion: 1, shape: [16, 16, 16], dir: [1, 1, 1],
   indices: [], data: [], rot: [],
-  meta: { name: "BoxPlay 测试图", displayName: "BoxPlay 测试图", scripts: [], entities: [] },
+  meta: { name: "赛车模板", displayName: "BoxPlay 测试图", scripts: [], entities: [] },
 };
 fs.writeFileSync(path.join(WORLDS, WORLD_ID + ".json.gz"), zlib.gzipSync(Buffer.from(JSON.stringify(payload))));
 
@@ -66,6 +66,22 @@ const decoded = buildBoxModel(new Uint8Array(fs.readFileSync(compactBin)));
 let compactVerts = 0;
 decoded.traverse((o) => { if (o.isMesh) compactVerts += o.geometry.attributes.position.count; });
 ok("紧凑模型能被官方解码器还原成真实几何", compactVerts > 0, compactVerts + " vertices");
+
+const MIXED_ID = "mixed000001";
+const mixedPayload = {
+  ...payload, meta: { ...payload.meta, name: "混合模型验证", displayName: "混合模型验证", meshNames: ["ADS", "水杯.半水"] },
+};
+fs.writeFileSync(path.join(WORLDS, MIXED_ID + ".json.gz"), zlib.gzipSync(Buffer.from(JSON.stringify(mixedPayload))));
+const mixedDir = path.join(temp, "assets", MIXED_ID, "models");
+fs.mkdirSync(mixedDir, { recursive: true });
+for (const ext of ["gltf", "bin", "json"]) fs.copyFileSync(path.join(compactDir, "ADS." + ext), path.join(mixedDir, "ADS." + ext));
+fs.copyFileSync(path.join(compactDir, "ADS.bin"), path.join(mixedDir, "水杯.半水.bin"));
+fs.copyFileSync(path.join(compactDir, "ADS.json"), path.join(mixedDir, "水杯.半水.json"));
+const mixedBuilt = await boxplay.buildProject({ id: MIXED_ID, title: "混合模型验证" });
+ok("普通模式也补 .bin/.json 模型", mixedBuilt.compact === false
+  && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"))
+  && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/水杯.半水.bin")));
+ok("带点的模型名不会被误判为扩展名", !(mixedBuilt.diagnostics || []).some((d) => d.code === "MISSING_MODELS"), JSON.stringify(mixedBuilt.diagnostics || []));
 
 const port = await freePort(5260);
 const server = spawn(process.execPath, [path.join(ROOT, "server.js")], {
@@ -216,6 +232,7 @@ const p = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760
 await p.goto(staticUrl, { settleMs: 2500 });
 for (let i = 0; i < 60 && !(await p.evaluate(`!!window.__play`)); i++) await sleep(500);
 ok("导出的网页项目在浏览器里完成启动", await p.evaluate(`!!window.__play`));
+ok("页面标题跟随 displayName 而不是赛车模板", await p.evaluate(`document.title === "BoxPlay 测试图 · BoxPlay"`), await p.evaluate(`document.title`));
 await p.click("#bootStart");
 await sleep(2500);
 const played = await p.evaluate(`({ tick: window.__play.tick(), running: window.__play.running() })`);

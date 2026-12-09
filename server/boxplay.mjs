@@ -153,8 +153,25 @@ export function createBoxPlay({
   fs.mkdirSync(exportRoot, { recursive: true });
   let playBuild = null;
 
+  const RUNTIME_SOURCES = [
+    path.join(root, "play-src"),
+    path.join(root, "public", "js"),
+    path.join(root, "public", "vendor", "three"),
+    path.join(root, "scripts", "build-play.mjs"),
+  ];
+  function newestSourceMtime() {
+    let newest = 0;
+    for (const src of RUNTIME_SOURCES) {
+      if (!fs.existsSync(src)) continue;
+      const st = fs.statSync(src);
+      if (st.isFile()) newest = Math.max(newest, st.mtimeMs);
+      else for (const f of walk(src)) newest = Math.max(newest, fs.statSync(f.abs).mtimeMs);
+    }
+    return newest;
+  }
   async function ensurePlayBundle() {
-    if (fs.existsSync(path.join(playDir, "index.html"))) return;
+    const built = path.join(playDir, "index.html");
+    if (fs.existsSync(built) && fs.statSync(built).mtimeMs >= newestSourceMtime()) return;
     if (!playBuild) {
       playBuild = new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [path.join(root, "scripts", "build-play.mjs")], {
@@ -174,7 +191,8 @@ export function createBoxPlay({
 
   const unsupportedAsset = /\.(vox|vb|part|lut|fbx|obj|blend|zip|gz)$/i;
   const MODEL_BUDGET = 48 * 1024 * 1024;
-  const baseName = (v) => path.basename(String(v || "")).replace(/\.[^.]+$/, "");
+  const ASSET_EXT = /\.(gltf|glb|bin|json|vox|vb|fbx|obj|blend)$/i;
+  const baseName = (v) => path.basename(String(v || "")).replace(ASSET_EXT, "");
 
   function referencedAssets(meta) {
     const models = new Set((meta.meshNames || []).map(baseName));
@@ -187,13 +205,13 @@ export function createBoxPlay({
 
   function copyWorldAssets(worldId, buildDir, meta, forceCompact = false) {
     const refs = referencedAssets(meta);
-    const copied = { models: [], audio: [], picture: [], lut: [], part: [], misc: [], compact: false, skipped: 0 };
+    const copied = { models: [], audio: [], picture: [], lut: [], part: [], misc: [], compact: false, skipped: 0, missingModels: [] };
     const seen = new Set();
     const modelFiles = new Map();
     for (const base of assetDirs) {
       for (const f of walk(path.join(base, worldId, "models"))) {
         const rel = f.rel.replace(/\\/g, "/");
-        const stem = path.basename(rel).replace(/\.[^.]+$/, "");
+        const stem = baseName(rel);
         if (!refs.models.has(stem)) continue;
         const byName = modelFiles.get(stem) || {};
         byName[path.extname(rel).toLowerCase()] = f;
@@ -214,14 +232,18 @@ export function createBoxPlay({
       seen.add(f.abs);
     };
     for (const [stem, files] of modelFiles) {
-      if (copied.compact) {
+      const hasGltf = files[".gltf"] || files[".glb"];
+      if (copied.compact || !hasGltf) {
         put(files[".bin"], "models", stem + ".bin");
         put(files[".json"], "models", stem + ".json");
         if (!files[".bin"]) for (const ext of [".gltf", ".glb"]) put(files[ext], "models", stem + ext);
       } else {
         for (const ext of [".gltf", ".glb"]) put(files[ext], "models", stem + ext);
       }
+      if (!hasGltf && !files[".bin"]) copied.missingModels.push(stem);
     }
+    for (const stem of refs.models) if (!modelFiles.has(stem)) copied.missingModels.push(stem);
+    copied.missingModels = [...new Set(copied.missingModels)].sort();
     for (const base of assetDirs) {
       for (const f of walk(path.join(base, worldId))) {
         const rel = f.rel.replace(/\\/g, "/");
@@ -270,8 +292,12 @@ export function createBoxPlay({
     const playJs = path.join(buildDir, "js", "play.js");
     if (fs.existsSync(playJs)) {
       const code = fs.readFileSync(playJs, "utf8");
-      const next = code.replace(/(const\s+WORLD_URL\s*=\s*["'])\.\/world\.json\.gz(["'])/, "$1./world.json$2");
+      let next = code.replace(/(const\s+WORLD_URL\s*=\s*["'])\.\/world\.json\.gz(["'])/, "$1./world.json$2");
       if (next === code) throw new Error("网页运行时入口没有找到 WORLD_URL，无法改写为 BoxPlay 静态资源");
+      next = next
+        .replace(/const\s+mapName\s*=\s*state\.meta\.name\s*\|\|\s*["']赛车模板["'];/, 'const mapName = state.meta.displayName || state.meta.name || "BoxPlay 作品";')
+        .replace(/\$\("bbMap"\)\.textContent\s*=\s*mapName\s*\+\s*["'] · 在线体验["'];/, '$("bbMap").textContent = mapName + " · BoxPlay";')
+        .replace(/document\.title\s*=\s*mapName\s*\+\s*["'] · 在线体验版 · 老攸元宇宙["'];/, 'document.title = mapName + " · BoxPlay";');
       fs.writeFileSync(playJs, next);
     }
 
@@ -345,7 +371,10 @@ export function createBoxPlay({
       "",
     ].join("\n"));
 
-    return { projectDir, buildDir, workId: linkedWork || "", title: name, assets, compact: compactMode, bytes: fs.statSync(path.join(buildDir, "world.json")).size };
+    const diagnostics = [];
+    if (compactMode) diagnostics.push({ code: "COMPACT_MODE", message: "模型总量超过 BoxPlay 预算，已使用 .bin + .json 紧凑格式" });
+    if (assets.missingModels.length) diagnostics.push({ code: "MISSING_MODELS", message: `${assets.missingModels.length} 个引用模型没有找到资产：${assets.missingModels.slice(0, 8).join("、")}`, models: assets.missingModels });
+    return { projectDir, buildDir, workId: linkedWork || "", title: name, assets, compact: compactMode, diagnostics, bytes: fs.statSync(path.join(buildDir, "world.json")).size };
   }
 
   function checkProject(projectDir, notes) {

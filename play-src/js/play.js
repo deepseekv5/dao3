@@ -375,10 +375,10 @@ async function boot_() {
   }, 400);
 
   await say(94, "准备就绪");
-  const mapName = state.meta.name || "赛车模板";
-  $("bbMap").textContent = mapName + " · 在线体验";
+  const mapName = state.meta.displayName || state.meta.name || "BoxPlay 作品";
+  $("bbMap").textContent = mapName + " · BoxPlay";
   $("gameTitle").textContent = mapName;
-  document.title = mapName + " · 在线体验版 · 老攸元宇宙";
+  document.title = mapName + " · BoxPlay";
   const startBtn = $("bootStart");
   startBtn.hidden = false;
   startBtn.focus();

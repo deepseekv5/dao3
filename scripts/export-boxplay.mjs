@@ -57,7 +57,8 @@ if (check.code !== 0) {
   console.error(check.stderr || check.stdout || "boxplay check 失败");
   process.exit(1);
 }
-console.log(JSON.stringify({ ok: true, projectDir: built.projectDir, buildDir: built.buildDir, workId: built.workId }, null, 2));
+for (const d of built.diagnostics || []) console.error(`WARN ${d.code}: ${d.message}`);
+console.log(JSON.stringify({ ok: true, projectDir: built.projectDir, buildDir: built.buildDir, workId: built.workId, diagnostics: built.diagnostics || [] }, null, 2));
 
 let zip = null;
 if (!flag("upload")) zip = boxplay.exportZip({ projectDir: built.projectDir, id, title: built.title });
