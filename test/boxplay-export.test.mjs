@@ -82,6 +82,9 @@ ok("普通模式也补 .bin/.json 模型", mixedBuilt.compact === false
   && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"))
   && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/水杯.半水.bin")));
 ok("带点的模型名不会被误判为扩展名", !(mixedBuilt.diagnostics || []).some((d) => d.code === "MISSING_MODELS"), JSON.stringify(mixedBuilt.diagnostics || []));
+const exportedGltf = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"), "utf8"));
+const bufferUri = exportedGltf.buffers[0]?.uri || "";
+ok("glTF 内嵌 buffer 改成相对文件，避开 data: 限制", !bufferUri.startsWith("data:") && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", bufferUri)), bufferUri);
 
 const port = await freePort(5260);
 const server = spawn(process.execPath, [path.join(ROOT, "server.js")], {
@@ -141,6 +144,11 @@ const cmd = process.argv[2];
 if (cmd === 'status') { console.log(JSON.stringify({ authenticated: true, cli: 'stub' })); process.exit(0); }
 if (cmd === 'check') { console.log(JSON.stringify({ ok: true, diagnostics: [] })); process.exit(0); }
 if (cmd === 'upload') {
+  const notes = process.argv[process.argv.indexOf('--notes') + 1] || '';
+  if (notes.includes('unconfirmed')) {
+    console.log(JSON.stringify({ ok: false, error: { code: 'BOXPLAY_ERROR', message: '版本 22222222-2222-4222-8222-222222222222 已上传，未收到发布成功确认。请在 https://dao3.fun/works?plugin=33333333-3333-4333-8333-333333333333 查看。\\n请先在 BoxPlay 网页提交首次发布。' } }));
+    process.exit(1);
+  }
   const cfg = JSON.parse(fs.readFileSync('boxplay.json', 'utf8'));
   cfg.workId = 'stub-work-123';
   fs.writeFileSync('boxplay.json', JSON.stringify(cfg, null, 2));
@@ -177,6 +185,11 @@ const uploadRes = await fetch(STUB + `/api/boxplay/${WORLD_ID}/upload`, {
 const uploadJson = await uploadRes.json();
 ok("发布接口走通 CLI 并返回作品 ID", uploadRes.ok && uploadJson.ok && uploadJson.workId === "stub-work-123", JSON.stringify(uploadJson).slice(0, 200));
 ok("发布后把作品 ID 回写世界存档", readWorld(WORLD_ID).meta.boxplayWorkId === "stub-work-123");
+const unconfirmedRes = await fetch(STUB + `/api/boxplay/${WORLD_ID}/upload`, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ title: "BoxPlay 测试图", notes: "unconfirmed", publish: true }),
+}).then((r) => r.json());
+ok("首次公开未确认时按已上传私有版本处理", unconfirmedRes.ok === true && unconfirmedRes.needsFirstPublish === true && unconfirmedRes.published === false, JSON.stringify(unconfirmedRes).slice(0, 180));
 ok("发布记录写进世界存档", (readWorld(WORLD_ID).meta.boxplayHistory || []).length >= 1);
 const unlink = await fetch(STUB + `/api/world/${WORLD_ID}/meta`, {
   method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ boxplayWorkId: "" }),

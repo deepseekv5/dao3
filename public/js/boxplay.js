@@ -81,7 +81,7 @@ export async function checkProject({ worldId, title, description, notes }) {
 export async function publishProject({ worldId, title, description, notes, publish, workId }, onProgress = () => {}) {
   onProgress("正在生成 BoxPlay 网页项目…");
   const j = await request(`/api/boxplay/${encodeURIComponent(worldId)}/upload`, { title, description, notes, publish, workId });
-  onProgress(j.firstUpload ? "私有版本已上传，请在 BoxPlay 页面完成首次发布" : (j.published ? "公开版本已发布" : "私有版本已上传"));
+  onProgress(j.needsFirstPublish ? "版本已上传，等待 BoxPlay 网页首次发布确认" : (j.published ? "公开版本已发布" : "私有版本已上传"));
   return j;
 }
 
@@ -293,7 +293,7 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
     <label>作品标题<input id="bpTitle" maxlength="80" value="${esc(name || worldId)}"/></label>
     <label>简介<textarea id="bpDesc" maxlength="500" placeholder="简短说明这张图玩什么"></textarea></label>
     <label>更新说明<input id="bpNotes" maxlength="500" placeholder="这次改了什么（可选）"/></label>
-    <label class="bp-check"><input id="bpPublish" type="checkbox"${linked ? " checked" : ""}/> 已关联公开作品时，直接发布更新</label>
+    <label class="bp-check"><input id="bpPublish" type="checkbox"/> 作品已公开时，发布更新</label>
     <div id="bpStatus" class="bp-status">正在读取 BoxPlay 状态…</div>
     <div class="bp-tools">
       <button id="bpCheck">仅检查</button><button id="bpExport">导出 ZIP</button>
@@ -386,6 +386,7 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
       const box = $("bpResult");
       box.hidden = false;
       const lines = [`<b>${esc(j.published ? "已发布公开版本" : "已上传私有版本")}</b>`];
+      if (j.needsFirstPublish) lines.push(esc(j.message || "请先在 BoxPlay 作品页完成首次发布。"));
       if (j.workId) lines.push(`作品 ID：${esc(j.workId)}`);
       const play = safeUrl(j.playUrl), approval = safeUrl(j.approvalUrl);
       if (play) lines.push(`<a href="${esc(play)}" target="_blank" rel="noopener">打开作品</a>`);

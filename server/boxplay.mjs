@@ -191,6 +191,36 @@ export function createBoxPlay({
 
   const unsupportedAsset = /\.(vox|vb|part|lut|fbx|obj|blend|zip|gz)$/i;
   const MODEL_BUDGET = 48 * 1024 * 1024;
+  const DATA_URI = /^data:([^;,]*)?;base64,([\s\S]+)$/i;
+  const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/octet-stream": "bin" };
+
+  function externalizeGltf(file) {
+    if (!fs.existsSync(file)) return false;
+    let json;
+    try { json = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return false; }
+    let changed = false;
+    const dir = path.dirname(file), stem = path.basename(file).replace(/\.gltf$/i, "");
+    (json.buffers || []).forEach((buf, i) => {
+      const m = DATA_URI.exec(String(buf.uri || ""));
+      if (!m) return;
+      const name = `${stem}${json.buffers.length > 1 ? "-" + i : ""}.glb.bin`;
+      const bytes = Buffer.from(m[2].replace(/\s/g, ""), "base64");
+      fs.writeFileSync(path.join(dir, name), bytes);
+      buf.uri = name;
+      changed = true;
+    });
+    (json.images || []).forEach((img, i) => {
+      const m = DATA_URI.exec(String(img.uri || ""));
+      if (!m) return;
+      const ext = MIME_EXT[(m[1] || "").toLowerCase()] || "png";
+      const name = `${stem}-image-${i}.${ext}`;
+      fs.writeFileSync(path.join(dir, name), Buffer.from(m[2].replace(/\s/g, ""), "base64"));
+      img.uri = name;
+      changed = true;
+    });
+    if (changed) fs.writeFileSync(file, JSON.stringify(json));
+    return changed;
+  }
   const ASSET_EXT = /\.(gltf|glb|bin|json|vox|vb|fbx|obj|blend)$/i;
   const baseName = (v) => path.basename(String(v || "")).replace(ASSET_EXT, "");
 
@@ -244,6 +274,7 @@ export function createBoxPlay({
     }
     for (const stem of refs.models) if (!modelFiles.has(stem)) copied.missingModels.push(stem);
     copied.missingModels = [...new Set(copied.missingModels)].sort();
+    for (const name of copied.models) if (/\.gltf$/i.test(name)) externalizeGltf(path.join(buildDir, "assets", "models", name));
     for (const base of assetDirs) {
       for (const f of walk(path.join(base, worldId))) {
         const rel = f.rel.replace(/\\/g, "/");
@@ -297,7 +328,8 @@ export function createBoxPlay({
       next = next
         .replace(/const\s+mapName\s*=\s*state\.meta\.name\s*\|\|\s*["']赛车模板["'];/, 'const mapName = state.meta.displayName || state.meta.name || "BoxPlay 作品";')
         .replace(/\$\("bbMap"\)\.textContent\s*=\s*mapName\s*\+\s*["'] · 在线体验["'];/, '$("bbMap").textContent = mapName + " · BoxPlay";')
-        .replace(/document\.title\s*=\s*mapName\s*\+\s*["'] · 在线体验版 · 老攸元宇宙["'];/, 'document.title = mapName + " · BoxPlay";');
+        .replace(/document\.title\s*=\s*mapName\s*\+\s*["'] · 在线体验版 · 老攸元宇宙["'];/, 'document.title = mapName + " · BoxPlay";')
+        .replace(/loader\.parse\(buf,\s*["'][^"']*["']/, 'loader.parse(buf, MODEL_BASE');
       fs.writeFileSync(playJs, next);
     }
 
@@ -308,6 +340,9 @@ export function createBoxPlay({
     }
     const assets = copyWorldAssets(id, buildDir, meta, compact);
     const compactMode = assets.compact || !!compact;
+    for (const f of walk(path.join(buildDir, "assets", "models"))) {
+      if (/\.gltf$/i.test(f.rel)) externalizeGltf(f.abs);
+    }
     if (compactMode) {
       if (!fs.existsSync(playJs) || !fs.readFileSync(playJs, "utf8").includes("box-model.js")) {
         throw new Error("紧凑模型模式需要最新版网页运行时；请先运行 npm run build:play");

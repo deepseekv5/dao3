@@ -193,7 +193,7 @@ async function boot_() {
           const r = await fetch(MODEL_BASE + encodeURIComponent(base) + ext);
           if (!r.ok) continue;
           const buf = await r.arrayBuffer();
-          const scene = await new Promise((res, rej) => loader.parse(buf, "", (g) => res(g.scene), rej));
+          const scene = await new Promise((res, rej) => loader.parse(buf, MODEL_BASE, (g) => res(g.scene), rej));
           // 官方 .vb 转 gltf 后各文件内部枢轴不一致（横向最多偏 13 格、纵向有负的），
           // 统一归一到「XZ 居中、底面为原点」，否则模型会飘在半空或插进地里。
           return centerForOfficialPivot(scene);

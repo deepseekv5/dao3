@@ -445,6 +445,14 @@ async function boxplayRaw(req, limit = 256 * 1024 * 1024) {
   }
   return Buffer.concat(chunks, size);
 }
+function publishUnconfirmed(r) {
+  const text = String(r.stderr || r.stdout || "");
+  if (!/未收到发布成功确认|publication could not be confirmed|首次发布/i.test(text)) return null;
+  const work = text.match(/works\?plugin=([a-f0-9-]{36})/i);
+  const version = text.match(/版本\s+([a-f0-9-]{36})/i);
+  const url = text.match(/https?:\/\/[^\s"'，,]+works\?plugin=[a-f0-9-]{36}/i);
+  return { workId: work ? work[1] : "", versionId: version ? version[1] : "", manageUrl: url ? url[0] : "" };
+}
 function cliFault(step, r) {
   const msg = String(r.stderr || r.stdout || "").trim().split("\n").filter(Boolean).slice(-4).join(" ").slice(0, 1200);
   return new Error(`${step} 失败${msg ? "：" + msg : `（退出码 ${r.code}）`}`);
@@ -583,27 +591,29 @@ async function handleBoxPlayApi(req, res, url, parts) {
     const check = await boxplay.checkProject(built.projectDir, options.notes);
     if (check.code !== 0) return json(res, 400, { ok: false, step: "check", error: cliFault("检查网页项目", check).message, check: check.result, stderr: String(check.stderr || "").slice(0, 4000) });
     const upload = await boxplay.uploadProject(built.projectDir, options);
-    if (upload.code !== 0) return json(res, 400, { ok: false, step: "upload", error: cliFault("上传网页项目", upload).message, result: upload.result, stderr: String(upload.stderr || "").slice(0, 4000) });
-    const workId = boxplay.readWorkId(built.projectDir) || (upload.result && (upload.result.workId || upload.result.projectId)) || built.workId;
+    const unconfirmed = upload.code !== 0 ? publishUnconfirmed(upload) : null;
+    if (upload.code !== 0 && !unconfirmed) return json(res, 400, { ok: false, step: "upload", error: cliFault("上传网页项目", upload).message, result: upload.result, stderr: String(upload.stderr || "").slice(0, 4000) });
+    const result = upload.result || {};
+    const published = !unconfirmed && !!result.published;
+    const approvalUrl = unconfirmed ? (unconfirmed.manageUrl || "") : (result.approvalUrl || result.reviewUrl || result.manageUrl || "");
+    const workId = unconfirmed?.workId || boxplay.readWorkId(built.projectDir) || result.workId || result.projectId || built.workId;
     const fresh = readWorld(id) || world;
     fresh.meta = fresh.meta || {};
     if (workId && fresh.meta.boxplayWorkId !== workId) fresh.meta.boxplayWorkId = workId;
     const history = Array.isArray(fresh.meta.boxplayHistory) ? fresh.meta.boxplayHistory : [];
     history.unshift({
       at: Date.now(), title: built.title, workId, notes: String(options.notes || "").slice(0, 500),
-      published: !!(upload.result && upload.result.published),
-      playUrl: (upload.result && upload.result.playUrl) || "",
-      approvalUrl: (upload.result && (upload.result.approvalUrl || upload.result.reviewUrl || upload.result.manageUrl)) || "",
+      published, playUrl: result.playUrl || "", approvalUrl, versionId: unconfirmed?.versionId || "",
     });
     fresh.meta.boxplayHistory = history.slice(0, 10);
     writeWorld(id, fresh);
     worldMetaCache.delete(id);
     return json(res, 200, {
       ok: true, workId, title: built.title, firstUpload: !built.workId,
-      published: !!(upload.result && upload.result.published),
-      playUrl: (upload.result && upload.result.playUrl) || "",
-      approvalUrl: (upload.result && (upload.result.approvalUrl || upload.result.reviewUrl || upload.result.manageUrl)) || "",
-      result: upload.result, check: check.result,
+      published, needsFirstPublish: !!unconfirmed,
+      versionId: unconfirmed?.versionId || "",
+      message: unconfirmed ? "私有版本已上传，但作品尚未首次公开；请在 BoxPlay 作品页完成首次发布。" : "",
+      playUrl: result.playUrl || "", approvalUrl, result, check: check.result,
     });
   } catch (e) {
     return json(res, 500, { ok: false, error: String(e && e.message || e) });

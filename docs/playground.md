@@ -155,6 +155,10 @@ BoxPlay CLI 认的是“工程根 `boxplay.json` + 静态 `dist/`”，不是 `.
 导出前按运行时源码时间自动重建 `play/`，HTML 标题与首屏标题都跟随地图 `displayName`，
 不会残留“赛车模板”。
 
+导出还会把 glTF 内嵌的 `data:` buffer 拆成相对 `.glb.bin`，避免 BoxPlay 预览环境拦截
+data URL；加载器按 `MODEL_BASE` 解析。发布时“版本已上传但首次公开未确认”按成功的私有版本处理，
+保留作品 ID、版本 ID 与管理链接，由用户到网页完成首次发布。
+
 编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 `vendor/boxplay-cli/`，
 默认不需要用户另外安装；`LAOYOU_BOXPLAY_SYSTEM_CLI=1` 可强制改用 PATH 里的 CLI。
 账号面板走 CLI 的设备码授权：显示验证码和授权页、轮询完成状态、支持取消、登出与关联已有作品；
@@ -172,6 +176,6 @@ MCP、CI 交付、素材与 Voxa。`dev` / `mcp` 是长驻会话，能看到地�
 不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP
 也能从文件菜单重新导入编辑器。
 
-`npm run test:boxplay` 的 38 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
+`npm run test:boxplay` 的 40 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
 紧凑模型解码、本地预览、批量导出、编辑器入口、账号登录/登出/关联/封面、
 假 CLI 发布回写与解除关联，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。
