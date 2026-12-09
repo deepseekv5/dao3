@@ -3794,7 +3794,7 @@ void main() {
       get: (k) => { try { const v = localStorage.getItem(key(k)); return Promise.resolve(v == null ? null : JSON.parse(v)); } catch { return Promise.resolve(null); } },
       set: (k, v) => { try { localStorage.setItem(key(k), JSON.stringify(v)); return Promise.resolve(true); } catch { return Promise.resolve(false); } },
       remove: (k) => { try { localStorage.removeItem(key(k)); } catch {} return Promise.resolve(true); },
-      has: (k) => Promise.resolve(localStorage.getItem(key(k)) != null),
+      has: (k) => { try { return Promise.resolve(localStorage.getItem(key(k)) != null); } catch { return Promise.resolve(false); } },
       page: (o) => {
         const offset = (o && o.offset) || 0, limit = (o && o.limit) || 100;
         return Promise.resolve(all().slice(offset, offset + limit));
@@ -3839,7 +3839,7 @@ void main() {
       update: async (x, fn) => { const cur = read(x); const next = await fn(cur); write(x, next); return next; },
       increment: async (x, by = 1) => { const n = (Number(read(x)) || 0) + by; write(x, n); return n; },
       remove: async (x) => { const old = read(x); try { localStorage.removeItem(k(x)); } catch {} return old; },
-      has: async (x) => localStorage.getItem(k(x)) != null,
+      has: async (x) => { try { return localStorage.getItem(k(x)) != null; } catch { return false; } },
       destroy: async () => { for (const x of keys()) { try { localStorage.removeItem(k(x)); } catch {} } },
       /**
        * 官方签名是 list({ cursor, pageSize })：`cursor` **必选**、是"分页起点页码"，
@@ -5055,7 +5055,8 @@ void main() {
   _bindQuality() {
     const R = this.e.renderer;
     if (!R || !R.constructor.QUALITY || !this.hud.qualityList) return;
-    const saved = localStorage.getItem("ly.quality");
+    let saved = null;
+    try { saved = localStorage.getItem("ly.quality"); } catch { /* BoxPlay 沙箱可能禁用 localStorage */ }
     const heavyMap = R._largeWorld || (this.e.state.meta?.entities?.length || 0) > 800;
     const initialQuality = saved || (this.e.state.terrain?.shadows === false ? "large" : heavyMap ? "fast" : "balanced");
     R.setQuality(initialQuality);
@@ -5070,7 +5071,7 @@ void main() {
       b.innerHTML = `<span>${q.label}</span><i class="q-bars">${"<s></s>".repeat(i + 1)}</i>`;
       b.onclick = () => {
         R.setQuality(key);
-        localStorage.setItem("ly.quality", key);
+        try { localStorage.setItem("ly.quality", key); } catch { /* 沙箱里只保留本次会话选择 */ }
         for (const x of this.hud.qualityList.children) x.classList.toggle("on", x.dataset.q === key);
         if (this.hud.qualityLabel) this.hud.qualityLabel.textContent = q.label;
         // 阴影贴图尺寸变了要重烘焙一次，否则这一档看起来没生效

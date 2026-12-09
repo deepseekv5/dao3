@@ -86,6 +86,55 @@ const exportedGltf = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "
 const bufferUri = exportedGltf.buffers[0]?.uri || "";
 ok("glTF 内嵌 buffer 改成相对文件，避开 data: 限制", !bufferUri.startsWith("data:") && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", bufferUri)), bufferUri);
 
+const CSP_ID = "cspcheck001";
+const cspPayload = {
+  ...payload,
+  meta: {
+    ...payload.meta, name: "赛车模板", displayName: "CSP 验证图", scripts: [], entities: [],
+    meshNames: ["ADS"], pictureNames: ["picture/校徽.png"],
+    assetRoot: `/assets/worlds/${CSP_ID}/models/`, pictureRoot: `/assets/worlds/${CSP_ID}/`, audioRoot: `/assets/worlds/${CSP_ID}/audio/`,
+  },
+};
+fs.writeFileSync(path.join(WORLDS, CSP_ID + ".json.gz"), zlib.gzipSync(Buffer.from(JSON.stringify(cspPayload))));
+const cspAssetRoot = path.join(temp, "assets", CSP_ID);
+fs.mkdirSync(path.join(cspAssetRoot, "models"), { recursive: true });
+fs.mkdirSync(path.join(cspAssetRoot, "picture"), { recursive: true });
+for (const ext of ["gltf", "bin", "json"]) fs.copyFileSync(path.join(compactDir, "ADS." + ext), path.join(cspAssetRoot, "models", "ADS." + ext));
+fs.copyFileSync(path.join(ROOT, "server", "data", "assets", "wmwyr02snjv2z", "picture", "校徽.png"), path.join(cspAssetRoot, "picture", "校徽.png"));
+const cspBuilt = await boxplay.buildProject({ id: CSP_ID, title: "CSP 验证图" });
+const cliEntry = path.join(ROOT, "vendor", "boxplay-cli", "boxplay.cjs");
+const devChild = spawn(process.execPath, [cliEntry, "dev", "./dist", "--no-inspector"], {
+  cwd: cspBuilt.projectDir, env: { ...process.env, BOXPLAY_NO_OPEN: "1" }, stdio: ["ignore", "pipe", "pipe"],
+});
+let devOut = "";
+const devUrl = await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("BoxPlay dev 启动超时：" + devOut)), 30000);
+  devChild.stdout.on("data", (c) => { devOut += String(c); const m = devOut.match(/"url"\s*:\s*"([^"]+)"/); if (m) { clearTimeout(timer); resolve(m[1]); } });
+  devChild.stderr.on("data", (c) => { devOut += String(c); });
+  devChild.on("exit", (code) => { clearTimeout(timer); reject(new Error("BoxPlay dev 退出 " + code)); });
+});
+const { port: cspPort } = await launchChrome({});
+const cspSession = await Session.open(cspPort, { isolated: true, width: 1000, height: 700 });
+const cspProblems = [];
+cspSession._on.add((msg) => {
+  if (msg.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(msg.params.type)) {
+    const text = msg.params.args.map((a) => a.value || a.description).join(" ").slice(0, 300);
+    if (!/Permissions policy violation: focus-without-user-activation/.test(text)) cspProblems.push(text);
+  }
+  if (msg.method === "Runtime.exceptionThrown") cspProblems.push("EXC " + String(msg.params.exceptionDetails.text).slice(0, 300));
+});
+await cspSession.goto(devUrl, { settleMs: 3000 });
+await sleep(2500);
+const cspState = await cspSession.evaluate(`({ title: document.title, ready: !!window.__play, meshes: Object.keys(window.__editor.state.assets.meshes), fail: document.getElementById("bootFail").textContent.slice(0,120) })`, { timeout: 120000 });
+ok("BoxPlay CLI 预览里标题与模型都正确", cspState.title === "CSP 验证图 · BoxPlay" && cspState.ready && cspState.meshes.includes("ADS"), JSON.stringify(cspState));
+await cspSession.click("#bootStart");
+await sleep(3500);
+const cspRun = await cspSession.evaluate(`({ tick: window.__play.tick(), running: window.__play.running() })`, { timeout: 120000 });
+ok("BoxPlay CLI 预览里能真正运行", cspRun.running === true && cspRun.tick > 0, JSON.stringify(cspRun));
+ok("BoxPlay CLI 预览没有 CORS/CSP/Shader/安全错误", cspProblems.length === 0, cspProblems.slice(0, 3).join(" | "));
+try { await cspSession.send("Target.closeTarget", { targetId: cspSession.targetId }); } catch {}
+devChild.kill("SIGTERM");
+
 const port = await freePort(5260);
 const server = spawn(process.execPath, [path.join(ROOT, "server.js")], {
   cwd: ROOT, env: { ...process.env, DATA_DIR: temp, LAOYOU_NO_UPDATE: "1", PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"],

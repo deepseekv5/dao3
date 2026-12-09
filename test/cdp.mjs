@@ -122,19 +122,19 @@ export class Session {
     return s;
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeout = 60000) {
     const id = ++this._id;
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
       this.ws.send(JSON.stringify({ id, method, params }));
       // 60 秒不是随手写的：软件光栅化下编辑器首帧要跑到几十秒，
       // 30 秒会把"慢"误报成"坏了"，然后整条链路都在追一个不存在的 bug。
-      setTimeout(() => { if (this._pending.delete(id)) reject(new Error(`${method} 超时`)); }, 60000);
+      setTimeout(() => { if (this._pending.delete(id)) reject(new Error(`${method} 超时`)); }, timeout);
     });
   }
 
-  async evaluate(expression, { awaitPromise = true } = {}) {
-    const r = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise });
+  async evaluate(expression, { awaitPromise = true, timeout = 60000 } = {}) {
+    const r = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise }, timeout);
     if (r.exceptionDetails) throw new Error("页面脚本抛错：" + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
     return r.result.value;
   }

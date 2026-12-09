@@ -25,6 +25,24 @@ const stamp = () => new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14
 const clean = (v, max = 120) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max);
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+function rewriteAssetRefs(value, worldId) {
+  if (typeof value === "string") {
+    return value
+      .replace(new RegExp(`https?://dao3\\.fun/assets/worlds/${worldId}/`, "gi"), "./assets/")
+      .replace(new RegExp(`/assets/worlds/${worldId}/`, "gi"), "./assets/")
+      .replace(/\/assets\/worlds\/[^/]+\//gi, "./assets/")
+      .replace(/\/assets\/racing\/models\//gi, "./assets/models/")
+      .replace(/\/assets\/racing\/audio\//gi, "./assets/audio/");
+  }
+  if (Array.isArray(value)) return value.map((v) => rewriteAssetRefs(v, worldId));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = rewriteAssetRefs(v, worldId);
+    return out;
+  }
+  return value;
+}
+
 function parseCliJson(text) {
   const s = String(text || "").trim();
   if (!s) return null;
@@ -319,7 +337,12 @@ export function createBoxPlay({
     }
     // BoxPlay 的静态产物不接受 .gz；play.js 本来就按首字节判断是否需要解压，
     // 所以导出时改成未压缩 JSON，并把入口常量一起改写。
-    fs.writeFileSync(path.join(buildDir, "world.json"), zlib.gunzipSync(fs.readFileSync(source)));
+    const exportedPayload = rewriteAssetRefs(JSON.parse(zlib.gunzipSync(fs.readFileSync(source)).toString("utf8")), id);
+    exportedPayload.meta = exportedPayload.meta || {};
+    exportedPayload.meta.assetRoot = "./assets/models/";
+    exportedPayload.meta.pictureRoot = "./assets/";
+    exportedPayload.meta.audioRoot = "./assets/audio/";
+    fs.writeFileSync(path.join(buildDir, "world.json"), JSON.stringify(exportedPayload));
     const playJs = path.join(buildDir, "js", "play.js");
     if (fs.existsSync(playJs)) {
       const code = fs.readFileSync(playJs, "utf8");

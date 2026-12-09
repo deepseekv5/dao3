@@ -8,6 +8,18 @@
 
 ---
 
+## [4.2.17] - 2026-12-10
+
+### BoxPlay 导出产物在真实平台预览里完整跑通
+
+- 导出时把世界元数据里的 `assetRoot` / `pictureRoot` / `audioRoot` 与所有 `/assets/worlds/<id>/` 绝对地址改写为相对路径，消除 BoxPlay 沙箱里的 CORS 与 CSP 拦截；
+- 修复材质着色器在 `USE_MAP` 未定义时仍引用 `vMapUv` 导致的编译失败，方块边缘线着色不再让整张图黑屏；
+- 运行时所有 `localStorage` 读取/写入改为可失败降级，BoxPlay 无 `allow-same-origin` 的沙箱里不再抛 `SecurityError` 中断启动；
+- 新增 BoxPlay CLI `dev --no-inspector` 的真预览回归：带模型、图片和绝对资源根的小世界在 CLI 预览里标题正确、模型加载、能进入运行态并推进 tick，控制台零 CORS/CSP/Shader/安全错误；
+- 海报同步更新到 4.2.17；BoxPlay 回归增至 43 项。
+
+---
+
 ## [4.2.16] - 2026-12-09
 
 ### 修复 BoxPlay 预览里的 glTF 加载与首次发布确认

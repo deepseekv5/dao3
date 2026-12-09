@@ -444,8 +444,9 @@ vec2 fxTileRect(float t){
 }
 `;
     const BODY_F = `
-  vec2 fxA = vMapUv;
+  vec2 fxA = vec2(0.0);
   #ifdef USE_MAP
+  fxA = vMapUv;
   if (vAnim.x > 1.5) {
     vec2 fxSpan = vec2(uTile / uAtlasW);
     vec2 fxLocal = (vMapUv - fxTileRect(vAnim.z)) / fxSpan;
