@@ -187,8 +187,15 @@ async function boot_() {
     const { GLTFLoader } = await import("../vendor/three/GLTFLoader.js");
     const loader = new GLTFLoader();
     const meshFails = [];
+    let modelIndex = null;
+    try {
+      const r = await fetch(MODEL_BASE + "index.json");
+      if (r.ok) modelIndex = await r.json();
+    } catch { /* 老导出没有索引时继续逐个探测 */ }
     const loadOne = async (base) => {
-      for (const ext of [".gltf", ".glb"]) {
+      const hasGltf = modelIndex ? (modelIndex.gltf || []).includes(base) : true;
+      const hasBin = modelIndex ? (modelIndex.bin || []).includes(base) : true;
+      if (hasGltf) for (const ext of [".gltf", ".glb"]) {
         try {
           const r = await fetch(MODEL_BASE + encodeURIComponent(base) + ext);
           if (!r.ok) continue;
@@ -205,6 +212,7 @@ async function boot_() {
       }
       // 大地图的 glTF 会超过 BoxPlay 的 48 MiB 模型预算；同一模型的 .bin+.json
       // 是官方体素网格的紧凑形态，只有几十分之一的体积，这里按同一枢轴规则装配。
+      if (!hasBin) return null;
       try {
         const r = await fetch(MODEL_BASE + encodeURIComponent(base) + ".bin");
         if (r.ok) {

@@ -218,22 +218,38 @@ export function createBoxPlay({
     try { json = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return false; }
     let changed = false;
     const dir = path.dirname(file), stem = path.basename(file).replace(/\.gltf$/i, "");
+    const bufferBytes = [];
     (json.buffers || []).forEach((buf, i) => {
       const m = DATA_URI.exec(String(buf.uri || ""));
-      if (!m) return;
-      const name = `${stem}${json.buffers.length > 1 ? "-" + i : ""}.glb.bin`;
-      const bytes = Buffer.from(m[2].replace(/\s/g, ""), "base64");
-      fs.writeFileSync(path.join(dir, name), bytes);
-      buf.uri = name;
-      changed = true;
+      if (m) {
+        const name = `${stem}${json.buffers.length > 1 ? "-" + i : ""}.glb.bin`;
+        const bytes = Buffer.from(m[2].replace(/\s/g, ""), "base64");
+        fs.writeFileSync(path.join(dir, name), bytes);
+        buf.uri = name;
+        changed = true;
+        bufferBytes[i] = bytes;
+      } else if (buf.uri && !/^https?:/i.test(buf.uri)) {
+        const p = path.join(dir, path.basename(String(buf.uri)));
+        if (fs.existsSync(p)) bufferBytes[i] = fs.readFileSync(p);
+      }
     });
     (json.images || []).forEach((img, i) => {
+      let bytes = null;
+      let ext = MIME_EXT[String(img.mimeType || "").toLowerCase()] || "png";
       const m = DATA_URI.exec(String(img.uri || ""));
-      if (!m) return;
-      const ext = MIME_EXT[(m[1] || "").toLowerCase()] || "png";
+      if (m) {
+        bytes = Buffer.from(m[2].replace(/\s/g, ""), "base64");
+        ext = MIME_EXT[String(m[1] || "").toLowerCase()] || ext;
+      } else if (img.bufferView != null) {
+        const view = (json.bufferViews || [])[img.bufferView];
+        const source = bufferBytes[view?.buffer ?? 0];
+        if (view && source) bytes = source.subarray(view.byteOffset || 0, (view.byteOffset || 0) + view.byteLength);
+      }
+      if (!bytes) return;
       const name = `${stem}-image-${i}.${ext}`;
-      fs.writeFileSync(path.join(dir, name), Buffer.from(m[2].replace(/\s/g, ""), "base64"));
+      fs.writeFileSync(path.join(dir, name), bytes);
       img.uri = name;
+      delete img.bufferView;
       changed = true;
     });
     if (changed) fs.writeFileSync(file, JSON.stringify(json));
@@ -370,6 +386,19 @@ export function createBoxPlay({
     for (const f of walk(path.join(buildDir, "assets", "models"))) {
       if (/\.gltf$/i.test(f.rel)) externalizeGltf(f.abs);
     }
+    const modelDir = path.join(buildDir, "assets", "models");
+    const modelFiles = walk(modelDir).map((f) => f.rel);
+    const bufferFiles = new Set();
+    for (const f of modelFiles.filter((name) => /\.gltf$/i.test(name))) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(modelDir, f), "utf8"));
+        for (const b of j.buffers || []) if (b.uri && !b.uri.startsWith("data:")) bufferFiles.add(path.basename(String(b.uri)));
+      } catch { /* 索引只用于避免无用请求 */ }
+    }
+    fs.writeFileSync(path.join(modelDir, "index.json"), JSON.stringify({
+      gltf: [...new Set(modelFiles.filter((f) => /\.gltf$/i.test(f)).map((f) => baseName(f)))].sort(),
+      bin: [...new Set(modelFiles.filter((f) => /\.bin$/i.test(f) && !bufferFiles.has(path.basename(f))).map((f) => baseName(f)))].sort(),
+    }));
     if (compactMode) {
       if (!fs.existsSync(playJs) || !fs.readFileSync(playJs, "utf8").includes("box-model.js")) {
         throw new Error("紧凑模型模式需要最新版网页运行时；请先运行 npm run build:play");

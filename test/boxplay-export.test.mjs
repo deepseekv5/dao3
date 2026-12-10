@@ -89,6 +89,10 @@ ok("带点的模型名不会被误判为扩展名", !(mixedBuilt.diagnostics || 
 const exportedGltf = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"), "utf8"));
 const bufferUri = exportedGltf.buffers[0]?.uri || "";
 ok("glTF 内嵌 buffer 改成相对文件，避开 data: 限制", !bufferUri.startsWith("data:") && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", bufferUri)), bufferUri);
+const imageRefs = (exportedGltf.images || []).map((im) => ({ uri: im.uri || "", bufferView: im.bufferView }));
+ok("glTF 图片不再走 bufferView/blob", imageRefs.length === 0 || imageRefs.every((im) => im.uri && im.bufferView == null && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", im.uri))), JSON.stringify(imageRefs));
+const modelIndex = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/index.json"), "utf8"));
+ok("模型目录索引区分 glTF 与 bin", modelIndex.gltf.includes("ADS") && modelIndex.bin.includes("水杯.半水"), JSON.stringify(modelIndex));
 
 const CSP_ID = "cspcheck001";
 const cspPayload = {
