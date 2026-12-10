@@ -35,6 +35,11 @@ export async function linkWork({ worldId, workId }) {
 export async function generateCover({ worldId, title, description }) {
   return request(`/api/boxplay/${encodeURIComponent(worldId)}/cover`, { title, description });
 }
+export async function notices() {
+  const r = await fetch("/api/boxplay/notices");
+  if (!r.ok) throw new Error("读取版权声明失败");
+  return r.text();
+}
 export async function commandCatalog() {
   return request("/api/boxplay/commands");
 }
@@ -298,7 +303,7 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
     <div class="bp-tools">
       <button id="bpCheck">仅检查</button><button id="bpExport">导出 ZIP</button>
       <button id="bpPreview">本地预览</button><button id="bpCover">生成封面</button>
-      <button id="bpAccount">账号</button><button id="bpUnlink">解除关联</button>
+      <button id="bpAccount">账号</button><button id="bpNotices">版权声明</button><button id="bpUnlink">解除关联</button>
     </div>
     <label class="bp-cmd">命令行等价操作<input id="bpCmd" readonly value="boxplay upload ./dist"/></label>
     <button id="bpCopy" class="bp-copy">复制命令</button>
@@ -360,6 +365,16 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
     } catch (e) { setStatus("生成封面失败：" + (e.message || e)); }
   };
   $("bpAccount").onclick = () => openBoxPlayAccountDialog({ worldId, name: $("bpTitle").value.trim() });
+  $("bpNotices").onclick = async () => {
+    const box = document.createElement("div");
+    box.className = "modal show";
+    box.innerHTML = `<div class="modal-box bp-notices"><div class="modal-title">版权与来源声明</div><pre class="bp-notices-text">读取中…</pre><div class="modal-actions"><button id="bpNoticesClose">关闭</button></div></div>`;
+    document.body.appendChild(box);
+    box.querySelector("#bpNoticesClose").onclick = () => box.remove();
+    box.addEventListener("click", (e) => { if (e.target === box) box.remove(); });
+    try { box.querySelector("pre").textContent = await notices(); }
+    catch (e) { box.querySelector("pre").textContent = "读取失败：" + (e.message || e); }
+  };
   $("bpUnlink").onclick = async () => {
     try {
       await unlinkWork(worldId);
@@ -411,7 +426,7 @@ export function openBoxPlayDialog({ worldId, name, workId = "", history = [] } =
 
 if (typeof window !== "undefined") {
   window.__boxplay = {
-    status, login, loginStatus, cancelLogin, logout, linkWork, generateCover,
+    status, notices, login, loginStatus, cancelLogin, logout, linkWork, generateCover,
     exportProject, batchExportWorlds, checkProject, publishProject, unlinkWork, previewUrl,
     openBoxPlayDialog, openBoxPlayAccountDialog, openBoxPlayConsole,
   };

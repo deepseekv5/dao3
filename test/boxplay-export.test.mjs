@@ -48,6 +48,9 @@ ok("除封面外没有检查警告", diagnostic.every((d) => d.code === "COVER_M
 const zip = boxplay.exportZip({ projectDir: built.projectDir, id: WORLD_ID, title: built.title });
 const zipBytes = fs.readFileSync(zip.file);
 ok("导出 ZIP 可下载且含工程配置", zipBytes.subarray(0, 2).toString() === "PK" && zip.bytes > 100000, zip.bytes + " bytes");
+const exportedIndex = fs.readFileSync(path.join(built.buildDir, "index.html"), "utf8");
+ok("导出的首页不再残留赛车模板", !exportedIndex.includes("赛车模板") && exportedIndex.includes("BoxPlay 测试图"), exportedIndex.match(/<title>([^<]*)<\/title>/)?.[1] || "");
+ok("导出包带版权与来源声明", fs.existsSync(path.join(built.buildDir, "THIRD_PARTY_NOTICES.txt")) && fs.readFileSync(path.join(built.buildDir, "THIRD_PARTY_NOTICES.txt"), "utf8").includes("UNLICENSED"));
 
 const COMPACT_ID = "compact0001";
 const compactPayload = {
@@ -173,6 +176,9 @@ const status = await fetch(BASE + "/api/boxplay/status").then((r) => r.json());
 ok("本机 CLI 状态可查询", typeof status.ok === "boolean", JSON.stringify(status).slice(0, 160));
 ok("默认使用内置 CLI 副本", status.cliSource === "builtin" && /^\d+\.\d+\.\d+$/.test(status.cliVersion), `${status.cliSource} ${status.cliVersion}`);
 
+const noticesRes = await fetch(BASE + "/api/boxplay/notices");
+const noticesText = await noticesRes.text();
+ok("版权声明接口可读", noticesRes.ok && noticesText.includes("Apache-2.0"), noticesText.length + " chars");
 const catalog = await fetch(BASE + "/api/boxplay/commands").then((r) => r.json());
 const cmdIds = (catalog.commands || []).map((c) => c.id);
 ok("CLI 命令目录覆盖全部命令面", cmdIds.length >= 20 && ["inspect", "check", "dev", "upload", "cover", "doctor", "delivery", "mcp", "assets-search", "voxa-upload", "setup"].every((id) => cmdIds.includes(id)), cmdIds.length + " commands");
@@ -292,6 +298,7 @@ ok("控制台能渲染全部命令卡片", consoleOk === true);
 ok("文件菜单里有导入/导出与发布入口", await s.evaluate(`document.body.textContent.includes("导入 BoxPlay 网页项目") && document.body.textContent.includes("导出 BoxPlay 网页项目") && document.body.textContent.includes("发布到 BoxPlay")`));
 const dialogOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayDialog({ worldId: '${WORLD_ID}', name: 'BoxPlay 测试图' }); return !!document.querySelector('.bp-dialog'); })()`);
 ok("发布对话框能打开", dialogOk === true);
+ok("发布对话框有版权声明入口", await s.evaluate(`!!document.getElementById("bpNotices")`));
 
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".gltf": "model/gltf+json", ".mp3": "audio/mpeg" };
 const staticServer = http.createServer((req, res) => {

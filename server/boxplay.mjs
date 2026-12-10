@@ -376,9 +376,30 @@ export function createBoxPlay({
       fs.writeFileSync(playJs, next);
     }
 
+    const noticesPath = path.join(root, "THIRD_PARTY_NOTICES.md");
+    const noticesText = [
+      `${name} · BoxPlay 网页项目 版权与来源声明`,
+      "",
+      "本导出项目由老攸元宇宙（dao3复刻）生成。运行时代码按 Apache-2.0 随项目提供；",
+      "内置 BoxPlay CLI 的许可状态见下方原文件（UNLICENSED），使用它受 BoxPlay 服务条款约束。",
+      "地图中来自官方公开素材包的模型、音效与地图数据著作权归 box3lab / 神岛实验室所有，",
+      "需要使用者自行确认有权获取与使用，本项目不主张其著作权。",
+      "",
+      "----------------------------------------------------------------",
+      "",
+      fs.existsSync(noticesPath) ? fs.readFileSync(noticesPath, "utf8") : "",
+    ].join("\n");
+    fs.writeFileSync(path.join(buildDir, "THIRD_PARTY_NOTICES.txt"), noticesText);
+    fs.writeFileSync(path.join(projectDir, "THIRD_PARTY_NOTICES.txt"), noticesText);
+
     const index = path.join(buildDir, "index.html");
     if (fs.existsSync(index)) {
-      const html = fs.readFileSync(index, "utf8").replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(name)} · BoxPlay</title>`);
+      let html = fs.readFileSync(index, "utf8")
+        .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(name)} · BoxPlay</title>`)
+        .replace(/<meta name="description"[^>]*>/i, `<meta name="description" content="${escapeHtml(name)}：体素世界、脚本与实体在浏览器里真实运行。"/>`)
+        .replace(/赛车模板/g, escapeHtml(name))
+        .replace(/在线体验版/g, "BoxPlay")
+        .replace(/(<a[^>]+>源码仓库<\/a>)/, '$1<a href="./THIRD_PARTY_NOTICES.txt" target="_blank" rel="noopener">版权声明</a>');
       fs.writeFileSync(index, html);
     }
     const assets = copyWorldAssets(id, buildDir, meta, compact);

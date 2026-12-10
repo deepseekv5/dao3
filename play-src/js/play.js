@@ -390,6 +390,8 @@ async function boot_() {
 
   await say(94, "准备就绪");
   const mapName = state.meta.displayName || state.meta.name || "BoxPlay 作品";
+  const bootTitle = document.querySelector(".boot-title");
+  if (bootTitle) bootTitle.textContent = mapName;
   $("bbMap").textContent = mapName + " · BoxPlay";
   $("gameTitle").textContent = mapName;
   document.title = mapName + " · BoxPlay";

@@ -459,6 +459,11 @@ function cliFault(step, r) {
 }
 async function handleBoxPlayApi(req, res, url, parts) {
   if (!isLoopback(req.socket && req.socket.remoteAddress)) return json(res, 403, { error: "BoxPlay 发布只对本机开放" });
+  if (req.method === "GET" && parts[2] === "notices") {
+    const file = path.join(__dirname, "THIRD_PARTY_NOTICES.md");
+    if (!fs.existsSync(file)) return send(res, 404, "版权声明文件缺失");
+    return send(res, 200, fs.readFileSync(file), { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  }
   if (req.method === "GET" && parts[2] === "commands") {
     return json(res, 200, { ok: true, commands: boxplay.commandCatalog() });
   }
