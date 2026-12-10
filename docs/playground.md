@@ -164,6 +164,9 @@ data URL；加载器按 `MODEL_BASE` 解析。发布时“版本已上传但首�
 回归新增 BoxPlay CLI `dev --no-inspector` 真预览：带模型、图片与绝对资源根的小世界
 在平台 CSP 下标题正确、模型加载、能运行并推进 tick，控制台零关键错误。
 
+带模型实体保留官方 `mesh` 路径与物理/外观字段；平台 CSP 禁止 `eval` 时脚本走内联 script，
+`onInteract` 能正常注册。CLI 真预览里按 E 触发 `onInteract` 已是回归断言。
+
 编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 `vendor/boxplay-cli/`，
 默认不需要用户另外安装；`LAOYOU_BOXPLAY_SYSTEM_CLI=1` 可强制改用 PATH 里的 CLI。
 账号面板走 CLI 的设备码授权：显示验证码和授权页、轮询完成状态、支持取消、登出与关联已有作品；
@@ -181,6 +184,6 @@ MCP、CI 交付、素材与 Voxa。`dev` / `mcp` 是长驻会话，能看到地�
 不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP
 也能从文件菜单重新导入编辑器。
 
-`npm run test:boxplay` 的 43 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
+`npm run test:boxplay` 的 44 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
 紧凑模型解码、本地预览、批量导出、编辑器入口、账号登录/登出/关联/封面、
 假 CLI 发布回写与解除关联，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。

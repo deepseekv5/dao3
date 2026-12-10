@@ -3585,6 +3585,27 @@ void main() {
     return s;
   }
 
+  /** CSP 禁用 eval 时的执行通道：内联 script 仍被 script-src 'unsafe-inline' 允许。 */
+  _evalInlineScript(name, hoisted, source, scope, fail) {
+    const seq = (this._inlineScriptSeq = (this._inlineScriptSeq || 0) + 1);
+    const scopeKey = "__boxplay_scope_" + seq, doneKey = "__boxplay_script_done_" + seq;
+    window[scopeKey] = scope;
+    let resolveDone, rejectDone;
+    const done = new Promise((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
+    let script = null;
+    const finish = (err) => {
+      if (script && script.parentNode) script.remove();
+      delete window[scopeKey]; delete window[doneKey];
+      if (err) { const e = err instanceof Error ? err : new Error(String(err)); fail(e); rejectDone(e); }
+      else resolveDone();
+    };
+    window[doneKey] = { ok: () => finish(), error: (msg) => finish(msg) };
+    script = document.createElement("script");
+    script.textContent = `(async function(){\ntry{\nwith (window[${JSON.stringify(scopeKey)}]) {\nawait (async function(){\n${hoisted}\n${source}\n}).call(globalThis);\n}\nwindow[${JSON.stringify(doneKey)}].ok();\n}catch(e){window[${JSON.stringify(doneKey)}].error(e && e.stack || e);}\n})();\n//# sourceURL=${encodeURIComponent(name)}.js`;
+    document.head.appendChild(script);
+    return done;
+  }
+
   /** 编译并执行一个脚本；给了 mod 就按 CommonJS 模块跑（注入 module/exports/require）。 */
   _evalScript(name, code, entry, mod, forceClient) {
     const rt = this;
@@ -3618,7 +3639,16 @@ void main() {
         get(target, key) { return Reflect.has(target, key) ? target[key] : shared[key]; },
         set(target, key, value) { if (Reflect.has(target, key)) target[key] = value; else shared[key] = value; return true; },
       });
-      const fn = new AsyncFunction(...keys, "__scope", `with (__scope) { return await (async function () {\n${hoisted}\n${source}\n}).call(__scope.globalThis); }\n//# sourceURL=${encodeURIComponent(name)}`);
+      let fn;
+      try {
+        fn = new AsyncFunction(...keys, "__scope", `with (__scope) { return await (async function () {\n${hoisted}\n${source}\n}).call(__scope.globalThis); }\n//# sourceURL=${encodeURIComponent(name)}`);
+      } catch (evalErr) {
+        // BoxPlay 的 script-src 没有 unsafe-eval；内联 script 是允许的动态执行通道。
+        if (/unsafe-eval|eval is disabled|Refused to evaluate/i.test(String(evalErr && evalErr.message || evalErr))) {
+          return this._evalInlineScript(name, hoisted, source, scope, fail);
+        }
+        throw evalErr;
+      }
       const p = fn(...vals, scope);
       const run = Promise.resolve(p).then(
         () => consoleDiv(this.hud.console, "脚本 " + name + " 运行成功", "ok"),

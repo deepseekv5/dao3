@@ -90,7 +90,9 @@ const CSP_ID = "cspcheck001";
 const cspPayload = {
   ...payload,
   meta: {
-    ...payload.meta, name: "赛车模板", displayName: "CSP 验证图", scripts: [], entities: [],
+    ...payload.meta, name: "赛车模板", displayName: "CSP 验证图",
+    scripts: [{ name: "index.js", code: `const e = world.querySelector("#测试实体"); if (e) { e.enableInteract = true; e.interactHint = "测试交互"; e.interactRadius = 999; e.onInteract(() => { window.__interacted = (window.__interacted || 0) + 1; }); window.__foundEntity = true; window.__mesh = e.mesh; }` }],
+    entities: [{ id: "E1", name: "测试实体", mesh: "mesh/ADS.vb", position: [8, 1, 8], bounds: [2, 2, 2], collision: false, tags: [] }],
     meshNames: ["ADS"], pictureNames: ["picture/校徽.png"],
     assetRoot: `/assets/worlds/${CSP_ID}/models/`, pictureRoot: `/assets/worlds/${CSP_ID}/`, audioRoot: `/assets/worlds/${CSP_ID}/audio/`,
   },
@@ -131,6 +133,11 @@ await cspSession.click("#bootStart");
 await sleep(3500);
 const cspRun = await cspSession.evaluate(`({ tick: window.__play.tick(), running: window.__play.running() })`, { timeout: 120000 });
 ok("BoxPlay CLI 预览里能真正运行", cspRun.running === true && cspRun.tick > 0, JSON.stringify(cspRun));
+await cspSession.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "e", code: "KeyE", windowsVirtualKeyCode: 69, nativeVirtualKeyCode: 69 });
+await cspSession.send("Input.dispatchKeyEvent", { type: "keyUp", key: "e", code: "KeyE", windowsVirtualKeyCode: 69, nativeVirtualKeyCode: 69 });
+await sleep(1200);
+const interacted = await cspSession.evaluate(`({ found: !!window.__foundEntity, mesh: window.__mesh || "", count: window.__interacted || 0 })`, { timeout: 120000 });
+ok("BoxPlay CLI 预览里模型脚本与按键交互可用", interacted.found === true && interacted.mesh === "mesh/ADS.vb" && interacted.count >= 1, JSON.stringify(interacted));
 ok("BoxPlay CLI 预览没有 CORS/CSP/Shader/安全错误", cspProblems.length === 0, cspProblems.slice(0, 3).join(" | "));
 try { await cspSession.send("Target.closeTarget", { targetId: cspSession.targetId }); } catch {}
 devChild.kill("SIGTERM");

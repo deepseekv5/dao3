@@ -281,9 +281,15 @@ async function boot_() {
       state.models.push({
         id: d.id, name: d.name, object: obj, pos: [pos[0], pos[1], pos[2]],
         scale: Array.isArray(d.scale) ? d.scale[0] : (d.scale ?? 1), scaleVec: sv,
-        orientation: d.orientation || null, meshName: base,
+        // 脚本按官方 mesh 路径（mesh/xxx.vb）筛选实体；只有裸文件名会让所有交互落空。
+        orientation: d.orientation || null, meshName: d.mesh || d.meshName || base,
+        meshId: d.meshId ?? 0, parentId: d.parentId || "ROOT_ID",
         bounds: d.bounds || null, tags: d.tags || [], collision: !!d.collision,
-        fixed: !!d.fixed, gravity: !!d.gravity, anchorOffset: d.anchorOffset || null,
+        fixed: !!d.fixed, gravity: !!d.gravity, mass: d.mass ?? 1, friction: d.friction ?? 1,
+        restitution: d.restitution ?? 0, emissive: d.emissive ?? 0, metalness: d.metalness ?? 0,
+        shininess: d.shininess ?? 0, tint: d.tint || null, damage: d.damage || null,
+        particle: d.particle || null, sound: d.sound || null, defaultMotionId: d.defaultMotionId || "",
+        hidden: d.meshInvisible === true, anchorOffset: d.anchorOffset || null,
       });
       placed++;
       placedSrc.add(d);
