@@ -8,6 +8,18 @@
 
 ---
 
+## [4.2.22] - 2026-12-11
+
+### 资源全部 ASCII 化，并加入可持久存档
+
+- 导出时把所有非 ASCII 资源名统一改成 `m0001` / `a0001` / `p0001` 这类安全名，并同步改写世界数据、glTF 引用、模型索引、脚本里的字符串；线上版本 7 里中文路径导致的纹理 `.glb.bin` CORS/404 错误从源头消除；
+- 恒光学院导出包重新按 BoxPlay CSP 检查：控制台错误 0、404 资源 0；
+- 运行时新增 `world.saveGame(slot)` / `world.loadGame(slot)`，Ctrl+S 直接存档；存储优先走 BoxPlay 平台 `storage` 能力，未连接平台时回退本机存储，并在 `boxplay.json` 声明 `storage: true`；
+- `GameDataStorage` / `getDataStorage` / `getGroupStorage` 与扁平 storage 全部接入同一云存档适配层，官方脚本的存档写法可跨会话保留；
+- 海报同步更新到 4.2.22；BoxPlay 回归增至 53 项，新增 ASCII 资源与存档读写断言。
+
+---
+
 ## [4.2.21] - 2026-12-10
 
 ### 首页标题与版权声明补齐

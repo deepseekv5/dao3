@@ -257,6 +257,7 @@ export function createBoxPlay({
   }
   const ASSET_EXT = /\.(gltf|glb|bin|json|vox|vb|fbx|obj|blend)$/i;
   const baseName = (v) => path.basename(String(v || "")).replace(ASSET_EXT, "");
+  const escapeRe = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   function referencedAssets(meta) {
     const models = new Set((meta.meshNames || []).map(baseName));
@@ -332,6 +333,64 @@ export function createBoxPlay({
       fs.writeFileSync(idx, JSON.stringify(names, null, 2));
     }
     return copied;
+  }
+
+  function asciiRenameAssets(buildDir) {
+    const assetRoot = path.join(buildDir, "assets");
+    if (!fs.existsSync(assetRoot)) return { renamed: 0, map: {} };
+    const files = walk(assetRoot).filter((f) => !/index\.json$/i.test(f.rel));
+    const groups = new Map();
+    for (const f of files) {
+      const kind = f.rel.split("/")[0] || "misc";
+      const base = path.basename(f.rel);
+      const stem = baseName(base);
+      const root = stem.replace(/-image-\d+$/i, "").replace(/\.glb$/i, "");
+      const key = kind + "/" + root;
+      const group = groups.get(key) || { kind, root, files: [] };
+      group.files.push(f);
+      groups.set(key, group);
+    }
+    const prefixes = { models: "m", audio: "a", picture: "p", lut: "l", part: "t", misc: "x" };
+    const counters = { models: 0, audio: 0, picture: 0, lut: 0, part: 0, misc: 0 };
+    const rename = new Map();
+    const alias = new Map();
+    let renamed = 0;
+    for (const group of groups.values()) {
+      const ascii = /^[\x20-\x7e]+$/.test(group.root);
+      const newStem = ascii ? group.root : `${prefixes[group.kind] || "x"}${String(++counters[group.kind]).padStart(4, "0")}`;
+      for (const f of group.files) {
+        const base = path.basename(f.rel), ext = path.extname(base), stem = baseName(base);
+        let target = base;
+        if (!ascii) {
+          const image = stem.match(/(-image-\d+)$/i);
+          target = image ? newStem + image[1] + ext : stem.endsWith(".glb") ? newStem + ".glb" + ext : newStem + ext;
+          fs.renameSync(f.abs, path.join(path.dirname(f.abs), target));
+          renamed++;
+        }
+        rename.set(base, target);
+        if (stem !== target && !rename.has(stem)) rename.set(stem, baseName(target));
+        if (group.kind === "models" && /\.glb$/i.test(stem)) {
+          const gltfTarget = group.files.find((x) => new RegExp(`^${escapeRe(newStem)}\\.gltf$`, "i").test(path.basename(x.rel)));
+          if (gltfTarget) alias.set(stem + ".glb", baseName(path.basename(gltfTarget.rel)));
+        }
+      }
+    }
+    const apply = (text) => {
+      let out = text;
+      const entries = [...rename.entries()].sort((a, b) => b[0].length - a[0].length);
+      for (const [from, to] of entries) out = out.split(from).join(to);
+      for (const [from, to] of alias.entries()) out = out.split(from).join(to);
+      return out;
+    };
+    const worldFile = path.join(buildDir, "world.json");
+    if (fs.existsSync(worldFile)) fs.writeFileSync(worldFile, apply(fs.readFileSync(worldFile, "utf8")));
+    for (const f of walk(assetRoot)) {
+      if (!/\.(gltf|json)$/i.test(f.rel)) continue;
+      const text = fs.readFileSync(f.abs, "utf8");
+      const next = apply(text);
+      if (next !== text) fs.writeFileSync(f.abs, next);
+    }
+    return { renamed, map: Object.fromEntries(rename), alias: Object.fromEntries(alias) };
   }
 
   async function buildProject({ id, title, description, notes, workId, publish = false, compact = false } = {}) {
@@ -428,6 +487,7 @@ export function createBoxPlay({
       fs.mkdirSync(path.dirname(decoder), { recursive: true });
       fs.copyFileSync(path.join(root, "public", "vendor", "box-model-decoder.js"), decoder);
     }
+    const renamedAssets = asciiRenameAssets(buildDir);
 
     let cfg = {};
     const cfgPath = path.join(projectDir, "boxplay.json");
@@ -439,6 +499,7 @@ export function createBoxPlay({
       schemaVersion: 1,
       outputDir: "dist",
       entry: "index.html",
+      capabilities: { ...(cfg.capabilities || {}), storage: true },
       metadata: {
         ...(cfg.metadata || {}),
         title: name,
@@ -486,6 +547,7 @@ export function createBoxPlay({
     const diagnostics = [];
     if (compactMode) diagnostics.push({ code: "COMPACT_MODE", message: "模型总量超过 BoxPlay 预算，已使用 .bin + .json 紧凑格式" });
     if (assets.missingModels.length) diagnostics.push({ code: "MISSING_MODELS", message: `${assets.missingModels.length} 个引用模型没有找到资产：${assets.missingModels.slice(0, 8).join("、")}`, models: assets.missingModels });
+    if (renamedAssets.renamed) diagnostics.push({ code: "ASCII_ASSETS", message: `${renamedAssets.renamed} 个资源改为 ASCII 安全名，已同步改写全部引用` });
     return { projectDir, buildDir, workId: linkedWork || "", title: name, assets, compact: compactMode, diagnostics, bytes: fs.statSync(path.join(buildDir, "world.json")).size };
   }
 

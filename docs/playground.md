@@ -173,6 +173,10 @@ glTF 或 bin；线上版本包里刷屏的纹理错误和 404 都归零后才算
 
 导出HTML 的标题、描述、首屏大标题和游戏标题全部跟随地图 `displayName`；
 每个项目带 `THIRD_PARTY_NOTICES.txt`，页面品牌条和发布面板都能查看版权与来源声明。
+所有非 ASCII 资源名会统一改成安全名并同步改写引用，避免线上预览的编码/CORS 错误。
+运行时提供 `world.saveGame(slot)` / `world.loadGame(slot)` 与 Ctrl+S 存档，
+优先使用 BoxPlay 平台存储，声明 `storage: true`，未连接平台时回退本机存储。
+
 编辑器顶栏、文件菜单与工作台都有入口。CLI 副本内置在 `vendor/boxplay-cli/`，
 默认不需要用户另外安装；`LAOYOU_BOXPLAY_SYSTEM_CLI=1` 可强制改用 PATH 里的 CLI。
 账号面板走 CLI 的设备码授权：显示验证码和授权页、轮询完成状态、支持取消、登出与关联已有作品；
@@ -190,6 +194,6 @@ MCP、CI 交付、素材与 Voxa。`dev` / `mcp` 是长驻会话，能看到地�
 不会动 BoxPlay 上的作品。工作台还能把多个世界打成一份项目集 ZIP，导出的 ZIP
 也能从文件菜单重新导入编辑器。
 
-`npm run test:boxplay` 的 51 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
+`npm run test:boxplay` 的 53 项断言覆盖构建、内置 CLI 来源、CLI 检查、ZIP 下载、
 紧凑模型解码、本地预览、批量导出、编辑器入口、账号登录/登出/关联/封面、
 假 CLI 发布回写与解除关联，以及导出后的静态项目在真浏览器里进入运行态并推进 tick。

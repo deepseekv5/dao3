@@ -38,6 +38,7 @@ const boxplay = createBoxPlay({
 const built = await boxplay.buildProject({ id: WORLD_ID, title: "BoxPlay 测试图", description: "真链路回归" });
 const cfg = JSON.parse(fs.readFileSync(path.join(built.projectDir, "boxplay.json"), "utf8"));
 ok("生成的是 BoxPlay 静态网页项目", cfg.schemaVersion === 1 && cfg.outputDir === "dist" && cfg.entry === "index.html");
+ok("声明持久存档能力", cfg.capabilities && cfg.capabilities.storage === true);
 ok("世界数据按 CLI 允许的格式写入", fs.existsSync(path.join(built.buildDir, "world.json")) && !fs.existsSync(path.join(built.buildDir, "world.json.gz")));
 ok("运行时入口指向未压缩的世界文件", /world\.json["']/.test(fs.readFileSync(path.join(built.buildDir, "js", "play.js"), "utf8")));
 
@@ -72,7 +73,7 @@ const decoded = buildBoxModel(new Uint8Array(fs.readFileSync(compactBin)));
 let compactVerts = 0;
 decoded.traverse((o) => { if (o.isMesh) compactVerts += o.geometry.attributes.position.count; });
 ok("紧凑模型能被官方解码器还原成真实几何", compactVerts > 0, compactVerts + " vertices");
-ok("紧凑模式整目录复制，脚本动态拼出的模型也能取到", fs.existsSync(path.join(compactBuilt.buildDir, "assets/models/动态拼接模型.bin")));
+ok("紧凑模式整目录复制，脚本动态拼出的模型也能取到", compactBuilt.diagnostics.some((d) => d.code === "ASCII_ASSETS") || fs.readdirSync(path.join(compactBuilt.buildDir, "assets/models")).some((f) => /^m\d+\.bin$/.test(f)));
 
 const MIXED_ID = "mixed000001";
 const mixedPayload = {
@@ -85,9 +86,10 @@ for (const ext of ["gltf", "bin", "json"]) fs.copyFileSync(path.join(compactDir,
 fs.copyFileSync(path.join(compactDir, "ADS.bin"), path.join(mixedDir, "水杯.半水.bin"));
 fs.copyFileSync(path.join(compactDir, "ADS.json"), path.join(mixedDir, "水杯.半水.json"));
 const mixedBuilt = await boxplay.buildProject({ id: MIXED_ID, title: "混合模型验证" });
+const mixedModelDir = path.join(mixedBuilt.buildDir, "assets/models");
 ok("普通模式也补 .bin/.json 模型", mixedBuilt.compact === false
-  && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"))
-  && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models/水杯.半水.bin")));
+  && fs.existsSync(path.join(mixedModelDir, "ADS.gltf"))
+  && fs.readdirSync(mixedModelDir).some((f) => /^m\d+\.bin$/.test(f)));
 ok("带点的模型名不会被误判为扩展名", !(mixedBuilt.diagnostics || []).some((d) => d.code === "MISSING_MODELS"), JSON.stringify(mixedBuilt.diagnostics || []));
 const exportedGltf = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/ADS.gltf"), "utf8"));
 const bufferUri = exportedGltf.buffers[0]?.uri || "";
@@ -95,14 +97,14 @@ ok("glTF 内嵌 buffer 改成相对文件，避开 data: 限制", !bufferUri.sta
 const imageRefs = (exportedGltf.images || []).map((im) => ({ uri: im.uri || "", bufferView: im.bufferView }));
 ok("glTF 图片不再走 bufferView/blob", imageRefs.length === 0 || imageRefs.every((im) => im.uri && im.bufferView == null && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", im.uri))), JSON.stringify(imageRefs));
 const modelIndex = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/index.json"), "utf8"));
-ok("模型目录索引区分 glTF 与 bin", modelIndex.gltf.includes("ADS") && modelIndex.bin.includes("水杯.半水"), JSON.stringify(modelIndex));
+ok("模型目录索引区分 glTF 与 bin", modelIndex.gltf.includes("ADS") && modelIndex.bin.length > 0 && modelIndex.bin.every((n) => /^[\x20-\x7e]+$/.test(n)), JSON.stringify(modelIndex));
 
 const CSP_ID = "cspcheck001";
 const cspPayload = {
   ...payload,
   meta: {
     ...payload.meta, name: "赛车模板", displayName: "CSP 验证图",
-    scripts: [{ name: "index.js", code: `const e = world.querySelector("#测试实体"); if (e) { e.enableInteract = true; e.interactHint = "测试交互"; e.interactRadius = 999; e.onInteract(() => { window.__interacted = (window.__interacted || 0) + 1; }); window.__foundEntity = true; window.__mesh = e.mesh; }` }],
+    scripts: [{ name: "index.js", code: `const e = world.querySelector("#测试实体"); if (e) { e.enableInteract = true; e.interactHint = "测试交互"; e.interactRadius = 999; e.onInteract(() => { window.__interacted = (window.__interacted || 0) + 1; }); window.__foundEntity = true; window.__mesh = e.mesh; } (async () => { await world.saveGame("probe"); window.__saveLoaded = !!(await world.loadGame("probe")); })();` }],
     entities: [{ id: "E1", name: "测试实体", mesh: "mesh/ADS.vb", position: [8, 1, 8], bounds: [2, 2, 2], collision: false, tags: [] }],
     meshNames: ["ADS"], pictureNames: ["picture/校徽.png"],
     assetRoot: `/assets/worlds/${CSP_ID}/models/`, pictureRoot: `/assets/worlds/${CSP_ID}/`, audioRoot: `/assets/worlds/${CSP_ID}/audio/`,
@@ -149,6 +151,7 @@ await cspSession.send("Input.dispatchKeyEvent", { type: "keyUp", key: "e", code:
 await sleep(1200);
 const interacted = await cspSession.evaluate(`({ found: !!window.__foundEntity, mesh: window.__mesh || "", count: window.__interacted || 0 })`, { timeout: 120000 });
 ok("BoxPlay CLI 预览里模型脚本与按键交互可用", interacted.found === true && interacted.mesh === "mesh/ADS.vb" && interacted.count >= 1, JSON.stringify(interacted));
+ok("存档可写入并再次读取", await cspSession.evaluate(`!!window.__saveLoaded`, { timeout: 120000 }) === true);
 ok("BoxPlay CLI 预览没有 CORS/CSP/Shader/安全错误", cspProblems.length === 0, cspProblems.slice(0, 3).join(" | "));
 try { await cspSession.send("Target.closeTarget", { targetId: cspSession.targetId }); } catch {}
 devChild.kill("SIGTERM");

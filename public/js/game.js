@@ -1236,6 +1236,7 @@ export class GameRuntime {
       rt._setKey(c, true);
       rt.player._channels.KeyDown.fire({ tick: rt.currentTick, keyCode: keyCodeOf(ev) });
       if (c === "space" || c.startsWith("arrow")) ev.preventDefault();
+      if ((ev.ctrlKey || ev.metaKey) && c === "keys") { ev.preventDefault(); rt.saveGame(); return; }
       if (c === "keye") rt._tryInteract();
       if (c === "bracketleft" || c === "bracketright") { ev.preventDefault(); rt._cycleInteract(c === "bracketright" ? 1 : -1); return; }
       if (c === "keyt" || c === "enter") { ev.preventDefault(); rt.openChat(); return; }
@@ -3806,10 +3807,56 @@ void main() {
     const id = (this.e && this.e.worldId) || "local";
     return backend.runSql(id, sql, params);
   }
+  async _cloudStorage() {
+    const sdk = typeof window !== "undefined" ? window.BoxPlay : null;
+    if (!sdk || !sdk.storage || !sdk.ready) return null;
+    try {
+      if (!this._cloudStoragePromise) {
+        this._cloudStoragePromise = Promise.resolve(sdk.ready)
+          .then((session) => (session && (session.capabilities?.storage || session.capabilities == null) ? sdk : null))
+          .catch(() => null);
+      }
+      return await this._cloudStoragePromise;
+    } catch { return null; }
+  }
+
+  async saveGame(slot = "auto") {
+    const p = this.playerEntity;
+    const snap = {
+      tick: this.currentTick, savedAt: Date.now(),
+      position: p ? [p.position.x, p.position.y, p.position.z] : null,
+      yaw: p ? (p._faceYaw || 0) : 0,
+      gameRules: { ...this.gameRules },
+    };
+    await this._storage("save").set(String(slot || "auto").slice(0, 40), snap);
+    this.toast("已存档");
+    return snap;
+  }
+
+  async loadGame(slot = "auto") {
+    const snap = await this._storage("save").get(String(slot || "auto").slice(0, 40));
+    if (!snap) { this.toast("没有找到存档"); return null; }
+    const p = this.playerEntity;
+    if (p && Array.isArray(snap.position) && snap.position.length === 3) p.position.set(snap.position[0], snap.position[1], snap.position[2]);
+    if (Number.isFinite(snap.yaw)) { this._tYaw = snap.yaw; if (p) p._faceYaw = snap.yaw; }
+    if (snap.gameRules) Object.assign(this.gameRules, snap.gameRules);
+    this.toast("已读取存档");
+    return snap;
+  }
+
   _storage(ns) {
     const rt = this;
     const key = (k) => `dao3_${ns}:${(rt.e.worldId) || "local"}:${k}`;
-    const all = () => {
+    const all = async () => {
+      const cloud = await rt._cloudStorage();
+      if (cloud) {
+        try {
+          const records = await cloud.storage.list();
+          const pre = `dao3_${ns}:`;
+          return (records || []).filter((r) => String(r.key || "").startsWith(pre))
+            .map((r) => ({ key: String(r.key).split(":").slice(2).join(":"), value: r.value }));
+        } catch { /* 云存档失败就退回本机 */ }
+      }
       const out = [];
       try {
         const pre = `dao3_${ns}:`;
@@ -3821,13 +3868,30 @@ void main() {
       return out;
     };
     return {
-      get: (k) => { try { const v = localStorage.getItem(key(k)); return Promise.resolve(v == null ? null : JSON.parse(v)); } catch { return Promise.resolve(null); } },
-      set: (k, v) => { try { localStorage.setItem(key(k), JSON.stringify(v)); return Promise.resolve(true); } catch { return Promise.resolve(false); } },
-      remove: (k) => { try { localStorage.removeItem(key(k)); } catch {} return Promise.resolve(true); },
-      has: (k) => { try { return Promise.resolve(localStorage.getItem(key(k)) != null); } catch { return Promise.resolve(false); } },
-      page: (o) => {
+      get: async (k) => {
+        const cloud = await rt._cloudStorage();
+        if (cloud) { try { const v = await cloud.storage.get(key(k)); return v == null ? null : v; } catch {} }
+        try { const v = localStorage.getItem(key(k)); return v == null ? null : JSON.parse(v); } catch { return null; }
+      },
+      set: async (k, v) => {
+        const cloud = await rt._cloudStorage();
+        if (cloud) { try { await cloud.storage.set(key(k), v); return true; } catch {} }
+        try { localStorage.setItem(key(k), JSON.stringify(v)); return true; } catch { return false; }
+      },
+      remove: async (k) => {
+        const cloud = await rt._cloudStorage();
+        if (cloud) { try { await cloud.storage.delete(key(k)); } catch {} }
+        try { localStorage.removeItem(key(k)); } catch {}
+        return true;
+      },
+      has: async (k) => {
+        const cloud = await rt._cloudStorage();
+        if (cloud) { try { return (await cloud.storage.get(key(k))) != null; } catch {} }
+        try { return localStorage.getItem(key(k)) != null; } catch { return false; }
+      },
+      page: async (o) => {
         const offset = (o && o.offset) || 0, limit = (o && o.limit) || 100;
-        return Promise.resolve(all().slice(offset, offset + limit));
+        return (await all()).slice(offset, offset + limit);
       },
       // 官方 GameStorage 只有 getDataStorage / getGroupStorage 两个口子（api/GameDataStorage/index.md）。
       // 上面那套扁平 get/set/has/page 是**我们自己的扩展**，官方没有，别当成对等实现。
@@ -3850,10 +3914,28 @@ void main() {
     // worldId 只作用到 map 作用域（见 dataStoragePrefix 上的三条官方隔离规则）
     const wid = () => (scope === "map" ? ((rt.e && rt.e.worldId) || "local") : undefined);
     const k = (x) => dataStorageKey(ns, scope, sname, x, wid());
-    const read = (x) => { try { const v = localStorage.getItem(k(x)); return v == null ? null : JSON.parse(v); } catch { return null; } };
-    const write = (x, v) => { try { localStorage.setItem(k(x), JSON.stringify(v)); return true; } catch { return false; } };
-    const keys = () => {
-      const pre = dataStoragePrefix(ns, scope, sname, wid()), out = [];
+    const read = async (x) => {
+      const cloud = await rt._cloudStorage();
+      if (cloud) { try { const v = await cloud.storage.get(k(x)); return v == null ? null : v; } catch {} }
+      try { const v = localStorage.getItem(k(x)); return v == null ? null : JSON.parse(v); } catch { return null; }
+    };
+    const write = async (x, v) => {
+      const cloud = await rt._cloudStorage();
+      if (cloud) { try { await cloud.storage.set(k(x), v); } catch {} }
+      try { localStorage.setItem(k(x), JSON.stringify(v)); } catch {}
+    };
+    const keys = async () => {
+      const pre = dataStoragePrefix(ns, scope, sname, wid());
+      const cloud = await rt._cloudStorage();
+      if (cloud) {
+        try {
+          const records = await cloud.storage.list();
+          const out = [];
+          for (const r of records || []) if (String(r.key || "").startsWith(pre)) out.push(String(r.key).slice(pre.length));
+          if (out.length) return out;
+        } catch {}
+      }
+      const out = [];
       try {
         for (let i = 0; i < localStorage.length; i++) {
           const kk = localStorage.key(i);
@@ -3864,13 +3946,13 @@ void main() {
     };
     const storage = {
       key: sname,
-      get: async (x) => { const v = read(x); return v == null ? null : { key: String(x), value: v }; },
-      set: async (x, v) => { write(x, v); },
-      update: async (x, fn) => { const cur = read(x); const next = await fn(cur); write(x, next); return next; },
-      increment: async (x, by = 1) => { const n = (Number(read(x)) || 0) + by; write(x, n); return n; },
-      remove: async (x) => { const old = read(x); try { localStorage.removeItem(k(x)); } catch {} return old; },
-      has: async (x) => { try { return localStorage.getItem(k(x)) != null; } catch { return false; } },
-      destroy: async () => { for (const x of keys()) { try { localStorage.removeItem(k(x)); } catch {} } },
+      get: async (x) => { const v = await read(x); return v == null ? null : { key: String(x), value: v }; },
+      set: async (x, v) => { await write(x, v); },
+      update: async (x, fn) => { const cur = await read(x); const next = await fn(cur); await write(x, next); return next; },
+      increment: async (x, by = 1) => { const n = (Number(await read(x)) || 0) + by; await write(x, n); return n; },
+      remove: async (x) => { const old = await read(x); const cloud = await rt._cloudStorage(); if (cloud) { try { await cloud.storage.delete(k(x)); } catch {} } try { localStorage.removeItem(k(x)); } catch {} return old; },
+      has: async (x) => { const v = await read(x); return v != null; },
+      destroy: async () => { for (const x of await keys()) { const cloud = await rt._cloudStorage(); if (cloud) { try { await cloud.storage.delete(k(x)); } catch {} } try { localStorage.removeItem(k(x)); } catch {} } },
       /**
        * 官方签名是 list({ cursor, pageSize })：`cursor` **必选**、是"分页起点页码"，
        * `pageSize` 可选、默认 100 且范围 [0,100]（api/GameDataStorage/help.md:351-352）。
@@ -3882,7 +3964,7 @@ void main() {
         const cursor = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
         const size = Number(opt && opt.pageSize);
         const pageSize = Math.min(100, Math.max(1, Number.isFinite(size) && size > 0 ? Math.floor(size) : 100));
-        const rows = keys().map((x) => ({ key: x, value: read(x) }));
+        const rows = await Promise.all((await keys()).map(async (x) => ({ key: x, value: await read(x) })));
         return this._queryList(rows, pageSize, cursor);
       },
     };
@@ -4195,6 +4277,8 @@ void main() {
       runCommand: (cmd) => rt._runCommand(cmd),
       getGameRule: (n) => (n in rt.gameRules ? rt.gameRules[n] : null),
       setGameRule: (n, v) => { rt.gameRules[n] = v; },
+      saveGame: (slot) => rt.saveGame(slot),
+      loadGame: (slot) => rt.loadGame(slot),
       onUIPress: (id, h) => { rt._uiPress = rt._uiPress || new Map(); rt._uiPress.set(id, h); return { cancel: () => rt._uiPress.delete(id), resume: () => {}, active: () => true }; },
       onUIInput: (id, h) => { rt._uiInput = rt._uiInput || new Map(); rt._uiInput.set(id, h); return { cancel: () => rt._uiInput.delete(id), resume: () => {}, active: () => true }; },
       setWidgetText: (id, text) => {
