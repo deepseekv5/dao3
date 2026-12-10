@@ -255,22 +255,26 @@ export function createBoxPlay({
     const refs = referencedAssets(meta);
     const copied = { models: [], audio: [], picture: [], lut: [], part: [], misc: [], compact: false, skipped: 0, missingModels: [] };
     const seen = new Set();
-    const modelFiles = new Map();
+    const allModelFiles = new Map();
     for (const base of assetDirs) {
       for (const f of walk(path.join(base, worldId, "models"))) {
         const rel = f.rel.replace(/\\/g, "/");
         const stem = baseName(rel);
-        if (!refs.models.has(stem)) continue;
-        const byName = modelFiles.get(stem) || {};
+        const byName = allModelFiles.get(stem) || {};
         byName[path.extname(rel).toLowerCase()] = f;
-        modelFiles.set(stem, byName);
+        allModelFiles.set(stem, byName);
       }
     }
     let gltfBytes = 0;
-    for (const files of modelFiles.values()) {
+    for (const stem of refs.models) {
+      const files = allModelFiles.get(stem);
+      if (!files) continue;
       for (const ext of [".gltf", ".glb"]) if (files[ext]) gltfBytes += fs.statSync(files[ext].abs).size;
     }
     copied.compact = forceCompact || gltfBytes > MODEL_BUDGET;
+    // 紧凑模式 .bin 总量远低于预算：整目录复制，脚本动态拼出的模型名也能找到资产。
+    const modelFiles = copied.compact ? allModelFiles
+      : new Map([...allModelFiles].filter(([stem]) => refs.models.has(stem)));
     const put = (f, kind, file) => {
       if (!f || seen.has(f.abs)) return;
       const dst = path.join(buildDir, "assets", kind, file);
@@ -290,7 +294,7 @@ export function createBoxPlay({
       }
       if (!hasGltf && !files[".bin"]) copied.missingModels.push(stem);
     }
-    for (const stem of refs.models) if (!modelFiles.has(stem)) copied.missingModels.push(stem);
+    for (const stem of refs.models) if (!allModelFiles.has(stem)) copied.missingModels.push(stem);
     copied.missingModels = [...new Set(copied.missingModels)].sort();
     for (const name of copied.models) if (/\.gltf$/i.test(name)) externalizeGltf(path.join(buildDir, "assets", "models", name));
     for (const base of assetDirs) {

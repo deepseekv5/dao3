@@ -59,6 +59,9 @@ fs.mkdirSync(compactDir, { recursive: true });
 for (const ext of ["bin", "json", "gltf"]) {
   fs.copyFileSync(path.join(ROOT, "server", "data", "assets", "wmx135wdjujie", "models", "ADS." + ext), path.join(compactDir, "ADS." + ext));
 }
+for (const ext of ["bin", "json"]) {
+  fs.copyFileSync(path.join(compactDir, "ADS." + ext), path.join(compactDir, "动态拼接模型." + ext));
+}
 const compactBuilt = await boxplay.buildProject({ id: COMPACT_ID, title: "紧凑模型验证", compact: true });
 const compactBin = path.join(compactBuilt.buildDir, "assets", "models", "ADS.bin");
 ok("紧凑模式落盘 .bin/.json 而不占 glTF 预算", compactBuilt.compact === true && fs.existsSync(compactBin) && !fs.existsSync(path.join(compactBuilt.buildDir, "assets", "models", "ADS.gltf")));
@@ -66,6 +69,7 @@ const decoded = buildBoxModel(new Uint8Array(fs.readFileSync(compactBin)));
 let compactVerts = 0;
 decoded.traverse((o) => { if (o.isMesh) compactVerts += o.geometry.attributes.position.count; });
 ok("紧凑模型能被官方解码器还原成真实几何", compactVerts > 0, compactVerts + " vertices");
+ok("紧凑模式整目录复制，脚本动态拼出的模型也能取到", fs.existsSync(path.join(compactBuilt.buildDir, "assets/models/动态拼接模型.bin")));
 
 const MIXED_ID = "mixed000001";
 const mixedPayload = {
