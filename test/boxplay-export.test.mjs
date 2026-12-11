@@ -98,6 +98,16 @@ const imageRefs = (exportedGltf.images || []).map((im) => ({ uri: im.uri || "", 
 ok("glTF 图片不再走 bufferView/blob", imageRefs.length === 0 || imageRefs.every((im) => im.uri && im.bufferView == null && fs.existsSync(path.join(mixedBuilt.buildDir, "assets/models", im.uri))), JSON.stringify(imageRefs));
 const modelIndex = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "assets/models/index.json"), "utf8"));
 ok("模型目录索引区分 glTF 与 bin", modelIndex.gltf.includes("ADS") && modelIndex.bin.length > 0 && modelIndex.bin.every((n) => /^[\x20-\x7e]+$/.test(n)), JSON.stringify(modelIndex));
+const mixedWorldJson = JSON.parse(fs.readFileSync(path.join(mixedBuilt.buildDir, "world.json"), "utf8"));
+const mixedHave = new Set([...modelIndex.gltf, ...modelIndex.bin]);
+ok("世界引用的模型全部进入索引", (mixedWorldJson.meta.meshNames || []).every((n) => mixedHave.has(n)), JSON.stringify(mixedWorldJson.meta.meshNames));
+const mainWorld = JSON.parse(fs.readFileSync(path.join(built.buildDir, "world.json"), "utf8"));
+const mainModelIndex = JSON.parse(fs.readFileSync(path.join(built.buildDir, "assets/models/index.json"), "utf8"));
+const mainMeshSet = new Set([...(mainModelIndex.gltf || []), ...(mainModelIndex.bin || [])]);
+ok("导出的所有引用模型都有资产", (mainWorld.meta.meshNames || []).every((n) => mainMeshSet.has(n)), `${(mainWorld.meta.meshNames || []).length} refs`);
+const audioIndex = JSON.parse(fs.readFileSync(path.join(built.buildDir, "assets/audio/index.json"), "utf8"));
+ok("音频索引只包含字符串且覆盖世界引用", Array.isArray(audioIndex) && audioIndex.every((n) => typeof n === "string") && (mainWorld.meta.audioNames || []).every((n) => audioIndex.includes(n)), `${audioIndex.length} audio`);
+ok("页面版权声明是覆盖全部内容的长版本", exportedIndex.includes("BoxPlay CLI") && exportedIndex.includes("Voxa") && exportedIndex.includes("完整、持续更新") && exportedIndex.includes("THIRD_PARTY_NOTICES.txt"));
 
 const CSP_ID = "cspcheck001";
 const cspPayload = {
@@ -290,7 +300,7 @@ stubServer.kill("SIGTERM");
 const { port: cdpPort } = await launchChrome({});
 const s = await Session.open(cdpPort, { isolated: true, width: 1100, height: 760 });
 await s.goto(BASE + "/edit/" + WORLD_ID, { settleMs: 2500 });
-for (let i = 0; i < 60 && !(await s.evaluate(`!!window.__editor`)); i++) await sleep(500);
+for (let i = 0; i < 60 && !(await s.evaluate(`!!window.__editor`, { timeout: 180000 })); i++) await sleep(500);
 ok("编辑器加载了 BoxPlay 发布按钮", await s.evaluate(`!!document.getElementById("btnBoxPlay")`));
 ok("编辑器加载了 BoxPlay 账号入口", await s.evaluate(`!!document.getElementById("btnBoxPlayAccount") && document.body.textContent.includes("BoxPlay 账号…")`));
 const accountOk = await s.evaluate(`(async () => { const m = await import('/js/boxplay.js'); m.openBoxPlayAccountDialog({ worldId: '${WORLD_ID}' }); return !!document.querySelector('.bp-auth') || !!document.getElementById('bpLogin'); })()`);

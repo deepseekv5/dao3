@@ -168,7 +168,7 @@ async function boot_() {
      编辑器是 main.js 的 loadSeedAssets 先把它们解成 THREE 场景再塞进
      state.assets.meshes，这里做同一件事（含同一套枢轴归一），只是路径换成相对。 */
   const meta = payload.meta || {};
-  const meshNames = meta.meshNames || [];
+  let meshNames = meta.meshNames || [];
   const assets = { meshes: {}, audio: {}, audioBase: AUDIO_BASE, audioNames: [], pictureNames: meta.pictureNames || [], lutNames: [], partNames: [] };
   const centerForOfficialPivot = (scene) => {
     const box = new THREE.Box3().setFromObject(scene);
@@ -192,6 +192,9 @@ async function boot_() {
       const r = await fetch(MODEL_BASE + "index.json");
       if (r.ok) modelIndex = await r.json();
     } catch { /* 老导出没有索引时继续逐个探测 */ }
+    // 编辑器加载的是整个资产目录：脚本动态生成的模型名未必进入 meta.meshNames。
+    // 导出目录索引就是权威清单，按它补齐，避免“编辑器能显示、网页版缺模型”。
+    if (modelIndex) meshNames = [...new Set([...meshNames, ...(modelIndex.gltf || []), ...(modelIndex.bin || [])])];
     const loadOne = async (base) => {
       const hasGltf = modelIndex ? (modelIndex.gltf || []).includes(base) : true;
       const hasBin = modelIndex ? (modelIndex.bin || []).includes(base) : true;
@@ -239,8 +242,12 @@ async function boot_() {
     }
     try {
       const r = await fetch(AUDIO_BASE + "index.json");
-      if (r.ok) assets.audioNames = await r.json();
+      if (r.ok) {
+        const listed = await r.json();
+        if (Array.isArray(listed)) assets.audioNames = listed.filter((n) => typeof n === "string" && n.length < 200);
+      }
     } catch { /* 没音效不影响游玩 */ }
+    assets.audioNames = [...new Set([...assets.audioNames, ...(meta.audioNames || []).filter((n) => typeof n === "string" && n.length < 200)])];
   }
 
   const state = {

@@ -318,9 +318,9 @@ export function createBoxPlay({
       for (const f of walk(path.join(base, worldId))) {
         const rel = f.rel.replace(/\\/g, "/");
         if (unsupportedAsset.test(rel) || rel.startsWith("models/")) continue;
-        const file = path.basename(rel).replace(/[^\w.\-()[\]\u4e00-\u9fa5]/g, "_");
+        const file = path.basename(rel);
         const first = rel.split("/")[0].toLowerCase();
-        const want = refs[first] && refs[first].has(path.basename(rel));
+        const want = first === "audio" || (refs[first] && refs[first].has(path.basename(rel)));
         if (!file || !want) { copied.skipped++; continue; }
         put(f, first, file);
       }
@@ -329,7 +329,7 @@ export function createBoxPlay({
       const idx = path.join(buildDir, "assets", "audio", "index.json");
       let names = [];
       try { names = JSON.parse(fs.readFileSync(idx, "utf8")); } catch { /* 旧包可能没有索引 */ }
-      names = [...new Set([...(Array.isArray(names) ? names : []), ...copied.audio])];
+      names = [...new Set([...(Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.length < 200) : []), ...copied.audio])];
       fs.writeFileSync(idx, JSON.stringify(names, null, 2));
     }
     return copied;

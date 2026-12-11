@@ -50,6 +50,9 @@
 .boot-limits li+li{margin-top:4px}
 .boot-limits li::before{content:"";position:absolute;left:0;top:9px;width:5px;height:5px;border-radius:50%;background:var(--grey3)}
 .boot-limits b{color:#8fe3ef;font-weight:600}
+.boot-notice{max-width:620px;max-height:36vh;overflow:auto;line-height:1.7}
+.boot-notice li{font-size:11.2px;padding-right:6px}
+.boot-notice a{color:#8fe3ef;text-decoration:underline}
 #bootStart{margin-top:22px;padding:13px 34px;border-radius:26px;background:var(--primary);color:#fff;
   font-size:15px;font-weight:600;box-shadow:0 4px 18px rgba(0, 229, 255,.45)}
 #bootStart:hover{background:var(--primary-hover)}
